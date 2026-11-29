@@ -42,8 +42,8 @@ interface LineItem {
  * Kaizen. The arithmetic is the domain's; this only edits the inputs.
  *
  * Above the button, a list of the savings added, each with a cross to remove it (owner,
- * 2026-11-29). Each line folds to its header, which carries that line's annual saving and
- * cost; under "Use", a table lists every saving.
+ * 2026-11-29). Each line folds to its header; a table lists every saving, under "Use" while
+ * the calculator is open and under the list once it is closed.
  */
 export function SavingCalculator({
   initial,
@@ -114,6 +114,7 @@ export function SavingCalculator({
     return (
       <View style={styles.calc}>
         {list}
+        {items.length ? <SavingTable lines={lines} names={names} t={t} total={summary} /> : null}
         <Button
           variant="secondary"
           icon="calculate"
@@ -195,25 +196,6 @@ function lineNames(lines: readonly KaizenSavingLine[]): string[] {
 /** What one line adds to the yearly saving: hard and soft only, as `savingTotals` counts it. */
 function lineAnnual(result: SavingResult | null): number | null {
   return result && (result.cls === 'hard' || result.cls === 'soft') ? result.year : null;
-}
-
-/** The Annual saving / Cost to implement pair, at header size, for one line. */
-function LineFigures({ result, t }: { result: SavingResult | null; t: KaizenStrings['calc'] }) {
-  const styles = useStyles();
-  const figure = (label: string, value: number | null) => (
-    <View style={[styles.total, styles.totalSmall]}>
-      <Label fit>{label}</Label>
-      <Text style={styles.figureSmall} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-        {formatRupees(value)}
-      </Text>
-    </View>
-  );
-  return (
-    <View style={styles.totals}>
-      {figure(t.total, lineAnnual(result))}
-      {figure(t.cost, result ? result.inv : null)}
-    </View>
-  );
 }
 
 /**
@@ -360,11 +342,8 @@ function SavingLineEditor({
         accessibilityState={{ expanded: open }}
         style={({ pressed }) => [styles.header, pressed && styles.pressed]}
       >
-        <View style={styles.headerTop}>
-          <Text style={[styles.title, styles.grow]}>{type.title}</Text>
-          <Icon name={open ? 'expand-less' : 'expand-more'} color={theme.color.ink2} size={24} />
-        </View>
-        <LineFigures result={result} t={t} />
+        <Text style={[styles.title, styles.grow]}>{type.title}</Text>
+        <Icon name={open ? 'expand-less' : 'expand-more'} color={theme.color.ink2} size={24} />
       </Pressable>
       {open ? (
         <>
@@ -400,8 +379,7 @@ const useStyles = createThemedStyles((theme) => ({
     borderRadius: theme.radius.panel,
     backgroundColor: theme.color.surface,
   },
-  header: { gap: theme.space.sm },
-  headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.sm },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.sm },
   grow: { flex: 1 },
   pressed: { opacity: 0.7 },
   choice: { gap: theme.space.xs },
@@ -419,17 +397,10 @@ const useStyles = createThemedStyles((theme) => ({
     borderRadius: theme.radius.panel,
     backgroundColor: theme.color.secondarySoft,
   },
-  totalSmall: { padding: theme.space.sm, borderRadius: theme.radius.control },
   figure: {
     fontFamily: theme.family.semibold,
     fontSize: theme.font.heading,
     letterSpacing: -0.6,
-    color: theme.color.onSecondarySoft,
-    fontVariant: ['tabular-nums'],
-  },
-  figureSmall: {
-    fontFamily: theme.family.semibold,
-    fontSize: theme.font.base,
     color: theme.color.onSecondarySoft,
     fontVariant: ['tabular-nums'],
   },
