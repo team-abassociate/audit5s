@@ -135,6 +135,8 @@ export interface KaizenStrings {
   hint: Partial<Record<KaizenTextField, string>>;
   /** Under an optional date picked from the calendar: empties it. */
   clearDate: string;
+  /** Under the two rupee boxes once the calculator fills them: why they cannot be typed in. */
+  fromCalculator: string;
   beforeHint: string;
   afterHint: string;
   zone: string;
@@ -382,14 +384,15 @@ const EN: KaizenStrings = {
     problem5w1h: 'Problem [5W1H]',
     countermeasure: 'Countermeasure',
     benefits: 'Benefits, results and saving calculation',
-    annualSaving: 'Annual cost saving, ₹ (optional)',
-    implementationCost: 'Cost to implement, ₹ (optional)',
+    annualSaving: 'Annual cost saving, ₹',
+    implementationCost: 'Cost to implement, ₹',
     rootCause4m: 'Root cause [4M]',
     analysis7qc: 'Analysis [7 QC tools] (optional)',
     ideaBy: 'Idea given by',
     implementedBy: 'Implemented by',
   },
   clearDate: 'Clear date',
+  fromCalculator: 'From the calculator. Change the calculation to change it.',
   hint: {
     department: 'Choose a Zone, type a department, or both.',
     teamMembers: 'Names, separated by commas',
@@ -656,14 +659,15 @@ const HI: KaizenStrings = {
     problem5w1h: 'समस्या [5W1H]',
     countermeasure: 'उपाय',
     benefits: 'लाभ, परिणाम और बचत की गणना',
-    annualSaving: 'वार्षिक बचत, ₹ (वैकल्पिक)',
-    implementationCost: 'लागू करने की लागत, ₹ (वैकल्पिक)',
+    annualSaving: 'वार्षिक बचत, ₹',
+    implementationCost: 'लागू करने की लागत, ₹',
     rootCause4m: 'मूल कारण [4M]',
     analysis7qc: 'विश्लेषण [7 QC tools] (वैकल्पिक)',
     ideaBy: 'विचार किसका था',
     implementedBy: 'किसने लागू किया',
   },
   clearDate: 'तारीख हटाएँ',
+  fromCalculator: 'कैलकुलेटर से। इसे बदलने के लिए गणना बदलें।',
   hint: {
     department: 'ज़ोन चुनें, विभाग लिखें, या दोनों।',
     teamMembers: 'नाम, अल्पविराम से अलग',
@@ -930,14 +934,15 @@ const MR: KaizenStrings = {
     problem5w1h: 'समस्या [5W1H]',
     countermeasure: 'उपाय',
     benefits: 'फायदे, परिणाम आणि बचतीची गणना',
-    annualSaving: 'वार्षिक बचत, ₹ (ऐच्छिक)',
-    implementationCost: 'अंमलबजावणीचा खर्च, ₹ (ऐच्छिक)',
+    annualSaving: 'वार्षिक बचत, ₹',
+    implementationCost: 'अंमलबजावणीचा खर्च, ₹',
     rootCause4m: 'मूळ कारण [4M]',
     analysis7qc: 'विश्लेषण [7 QC tools] (ऐच्छिक)',
     ideaBy: 'कल्पना कोणाची',
     implementedBy: 'अंमलबजावणी कोणी केली',
   },
   clearDate: 'तारीख काढा',
+  fromCalculator: 'कॅल्क्युलेटरमधून. हे बदलण्यासाठी गणना बदला.',
   hint: {
     department: 'झोन निवडा, विभाग लिहा, किंवा दोन्ही.',
     teamMembers: 'नावे, स्वल्पविरामाने वेगळी',

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, AppState, BackHandler, Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { HeaderBackButton } from 'expo-router/react-navigation';
 import { DateTimePickerAndroid } from '../lib/date-dialog';
@@ -62,6 +62,7 @@ import {
   ConfirmAction,
   ErrorBanner,
   Field,
+  HeaderAction,
   Label,
   Muted,
   SelectField,
@@ -156,8 +157,8 @@ export function KaizenForm({
   const zoneRef = useRef(zoneId);
   // "No zone" was chosen on purpose, so the box says so rather than asking again.
   const [noZonePicked, setNoZonePicked] = useState(false);
-  // A new Kaizen opens with every step closed, at the top (owner, 2026-11-29); a draft carried on opens at its first.
-  const [open, setOpen] = useState<number>(kaizenId === null ? -1 : 0);
+  // The form opens with every step closed, at the top, new or carried on (owner, 2026-11-29).
+  const [open, setOpen] = useState<number>(-1);
   const [attempted, setAttempted] = useState(false);
   const [fieldError, setFieldError] = useState<Partial<Record<KaizenTextField, string>>>({});
   const [camera, setCamera] = useState<KaizenPhotoKind | null>(null);
@@ -412,6 +413,43 @@ export function KaizenForm({
     },
   });
 
+  // Delete draft sits in the header, in line with the title (owner, 2026-11-29), and asks first.
+  // Not over the camera, and taken away with the form, so it never outlives its draft.
+  const isDraft = kaizen.data?.status === 'DRAFT';
+  const discardRef = useRef(discard);
+  discardRef.current = discard;
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight:
+        isDraft && !camera
+          ? () => (
+              <HeaderAction
+                icon="delete"
+                testID="kaizen-delete-draft"
+                title={t.deleteDraft}
+                variant="danger"
+                accessibilityLabel={t.deleteDraftQuestion}
+                onPress={() =>
+                  Alert.alert(t.deleteDraft, t.deleteDraftQuestion, [
+                    { text: t.keep, style: 'cancel' },
+                    {
+                      text: t.deleteDraft,
+                      style: 'destructive',
+                      onPress: () => {
+                        if (discardRef.current.isPending) return;
+                        haptic.destroyed();
+                        discardRef.current.mutate();
+                      },
+                    },
+                  ])
+                }
+              />
+            )
+          : undefined,
+    });
+  }, [camera, isDraft, navigation, t]);
+  useEffect(() => () => navigation.setOptions({ headerRight: undefined }), [navigation]);
+
   const submit = useMutation({
     mutationFn: async () => {
       const kaizenId = await save.mutateAsync(pendingTextFields() ?? {});
@@ -663,7 +701,9 @@ export function KaizenForm({
     // The department box stands for the either-or rule: a refused Submit lands on it.
     const item = (field === 'department' ? 'zoneOrDepartment' : field) as KaizenRequiredField;
     const isRequired = REQUIRED_TEXT.has(item);
-    const hint = t.hint[field];
+    // Filled by the calculator: read-only, changed only by changing the calculation (owner, 2026-11-29).
+    const locked = RUPEES.has(field) && savedCalc() !== null;
+    const hint = locked ? t.fromCalculator : t.hint[field];
     const message = field === 'department' ? t.zoneOrDepartmentError : t.requiredError;
     const error = fieldError[field] ?? (isRequired ? required.error(item, message, !missing.has(item)) : undefined);
     return (
@@ -673,6 +713,7 @@ export function KaizenForm({
         label={t.field[field]}
         value={texts[field]}
         multiline={MULTILINE.has(field)}
+        editable={!locked}
         keyboardType={RUPEES.has(field) ? 'decimal-pad' : 'default'}
         {...(isRequired ? { inputRef: required.input(item) } : {})}
         {...(hint ? { hint } : {})}
@@ -1024,23 +1065,6 @@ export function KaizenForm({
             );
           })}
 
-          {/* Destructive, so after every step and well apart from Submit, and it asks first (plan 2.3). */}
-          {current?.status === 'DRAFT' ? (
-            <View style={styles.discard}>
-              <ConfirmAction
-                title={t.deleteDraft}
-                icon="delete"
-                question={t.deleteDraftQuestion}
-                confirmLabel={t.deleteDraft}
-                keepLabel={t.keep}
-                busy={discard.isPending}
-                onConfirm={() => {
-                  haptic.destroyed();
-                  discard.mutate();
-                }}
-              />
-            </View>
-          ) : null}
           {/* A `cause` is the phone's own database failing (Drizzle's message is only the query):
               a sentence the person can act on, with the database's words beneath for whoever
               reads the screenshot. Any other error is already written for people. */}
@@ -1133,7 +1157,6 @@ const useStyles = createThemedStyles((theme) => ({
   missingNote: { fontFamily: theme.family.semibold, fontSize: 12.5, lineHeight: 18, color: theme.color.needsSupport },
   buttons: { flexDirection: 'row', gap: theme.space.sm },
   flex: { flex: 1 },
-  discard: { marginTop: theme.space.lg },
   submit: { marginTop: theme.space.lg },
   progressStrip: { gap: 6, paddingBottom: theme.space.sm, marginBottom: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
   progressText: { fontFamily: theme.family.semibold, fontSize: theme.font.sm, lineHeight: 18, color: theme.color.ink },
