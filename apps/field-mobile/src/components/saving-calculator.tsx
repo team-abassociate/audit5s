@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingCalc, type KaizenSavingLine } from '@audit5s/contracts';
 import {
@@ -50,18 +50,26 @@ export function SavingCalculator({
   t,
   onUse,
   onClear,
+  onFold,
 }: {
   initial: readonly KaizenSavingLine[] | null;
   t: KaizenStrings['calc'];
   onUse: (result: SavingCalcResult) => void;
   /** The list lost its last saving that calculates: the Kaizen keeps no calculation. */
   onClear: () => void;
+  /** Folded by "Use" or "Close", laid out and not yet painted: the form brings the list and table into view. */
+  onFold?: () => void;
 }) {
   const styles = useStyles();
   const theme = useTheme();
   const ids = useRef(0);
   const item = (line: KaizenSavingLine, open: boolean): LineItem => ({ id: ids.current++, line, open });
   const [open, setOpen] = useState(false);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (wasOpen.current && !open) onFold?.();
+    wasOpen.current = open;
+  }, [open]);
   const [items, setItems] = useState<LineItem[]>(() => (initial ?? []).map((line) => item(line, false)));
   const lines = items.map((i) => i.line);
   const summary = savingSummary(lines);

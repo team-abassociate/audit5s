@@ -155,7 +155,8 @@ export function KaizenForm({
   const zoneRef = useRef(zoneId);
   // "No zone" was chosen on purpose, so the box says so rather than asking again.
   const [noZonePicked, setNoZonePicked] = useState(false);
-  const [open, setOpen] = useState<number>(0);
+  // A new Kaizen opens with every step closed, at the top (owner, 2026-11-29); a draft carried on opens at its first.
+  const [open, setOpen] = useState<number>(kaizenId === null ? -1 : 0);
   const [attempted, setAttempted] = useState(false);
   const [fieldError, setFieldError] = useState<Partial<Record<KaizenTextField, string>>>({});
   const [camera, setCamera] = useState<KaizenPhotoKind | null>(null);
@@ -179,6 +180,10 @@ export function KaizenForm({
   const pinned = useRef<{ index: number; onScreen: number | null } | null>(null);
   // How far the form is scrolled, as last reported.
   const scrollY = useRef(0);
+  // The savings calculator's box: folded by "Use" or "Close", the form comes back to it.
+  const calcBox = useRef<View | null>(null);
+  // The photo the camera was last opened for: back from it, the form returns to that step.
+  const cameraWas = useRef<KaizenPhotoKind | null>(null);
   const reduced = useReducedMotion();
 
   const kaizen = useQuery({
@@ -362,9 +367,10 @@ export function KaizenForm({
         edit,
       });
     },
-    onSuccess: () => {
+    onSuccess: (_done, { kind }) => {
       setCamera(null);
-      void refresh();
+      // The photo now on the sheet, under its step's header at the top: camera or gallery alike.
+      void refresh().then(() => requestAnimationFrame(() => showAtTop(stepRefs.current[photoStepIndex(kind)])));
     },
   });
   /** A photo on the sheet back in the editor: its original and edits if it has them, else itself. */
@@ -474,6 +480,27 @@ export function KaizenForm({
     );
     return () => cancelAnimationFrame(frame);
   }, [open]);
+
+  /**
+   * Puts a box at the top of the form at once, measured live so the web and a phone land alike.
+   * For a form drawn anew (back from the camera) or one that just got shorter (the calculator
+   * folding), where the scroll would otherwise sit at the top or be pinned to the bottom.
+   */
+  function showAtTop(node: View | null | undefined) {
+    const content = contentNode();
+    const view = scroller.current;
+    if (!node || !content || !view) return;
+    node.measureLayout(content, (_x, y) => view.scrollTo({ y: Math.max(0, y - theme.space.sm), animated: false }), () => undefined);
+  }
+
+  // The camera covers the whole form, so the form is drawn again when it closes: back at the
+  // photo's step, not the top, whether a photo was taken or not.
+  useLayoutEffect(() => {
+    const was = cameraWas.current;
+    cameraWas.current = camera;
+    if (camera || !was) return;
+    showAtTop(stepRefs.current[photoStepIndex(was)]);
+  }, [camera]);
 
   /** A refused Submit: open the first step with a gap, then show and focus its first box. */
   function refuse(missing: KaizenRequiredField[]) {
@@ -859,19 +886,22 @@ export function KaizenForm({
         return (
           <>
             {textField('benefits')}
-            <SavingCalculator
-              initial={savedCalc()?.lines ?? null}
-              t={t.calc}
-              onUse={({ annualSaving, implementationCost, savingCalc }) => {
-                takeSaving(String(annualSaving), String(implementationCost));
-                save.mutate({ annualSaving, implementationCost, savingCalc });
-              }}
-              onClear={() => {
-                // the last saving was crossed off: the rupee boxes it filled go with it
-                takeSaving('', '');
-                save.mutate({ annualSaving: null, implementationCost: null, savingCalc: null });
-              }}
-            />
+            <View ref={calcBox} collapsable={false}>
+              <SavingCalculator
+                initial={savedCalc()?.lines ?? null}
+                t={t.calc}
+                onFold={() => showAtTop(calcBox.current)}
+                onUse={({ annualSaving, implementationCost, savingCalc }) => {
+                  takeSaving(String(annualSaving), String(implementationCost));
+                  save.mutate({ annualSaving, implementationCost, savingCalc });
+                }}
+                onClear={() => {
+                  // the last saving was crossed off: the rupee boxes it filled go with it
+                  takeSaving('', '');
+                  save.mutate({ annualSaving: null, implementationCost: null, savingCalc: null });
+                }}
+              />
+            </View>
             {textField('annualSaving')}
             {textField('implementationCost')}
           </>
@@ -1053,6 +1083,11 @@ export function KaizenForm({
       ) : null}
     </View>
   );
+}
+
+/** The step a photo belongs to. */
+function photoStepIndex(kind: KaizenPhotoKind): number {
+  return KAIZEN_STEPS.indexOf(kind === 'BEFORE' ? 'before' : 'after');
 }
 
 /** For the viewer: the file, `undefined` while only the server has it, `null` for none. */
