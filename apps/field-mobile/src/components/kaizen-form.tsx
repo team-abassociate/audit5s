@@ -42,6 +42,7 @@ import {
 import { useLocalDatabase } from '../lib/db/provider';
 import { KAIZEN_STEPS, KAIZEN_STRINGS, type KaizenStep, type KaizenTextField } from '../lib/kaizen-strings';
 import { haptic } from '../lib/haptics';
+import { LandOnTopContext, landOnTop } from '../lib/land-on-top';
 import { formProgress, stepOf } from '../lib/kaizen-steps';
 import { useLanguage } from '../lib/language-provider';
 import { fadeIn, transition } from '../lib/motion';
@@ -486,11 +487,8 @@ export function KaizenForm({
    * For a form drawn anew (back from the camera) or one that just got shorter (the calculator
    * folding), where the scroll would otherwise sit at the top or be pinned to the bottom.
    */
-  function showAtTop(node: View | null | undefined) {
-    const content = contentNode();
-    const view = scroller.current;
-    if (!node || !content || !view) return;
-    node.measureLayout(content, (_x, y) => view.scrollTo({ y: Math.max(0, y - theme.space.sm), animated: false }), () => undefined);
+  function showAtTop(node: View | null | undefined, animated = false) {
+    landOnTop(scroller.current, node, theme.space.sm, animated);
   }
 
   // The camera covers the whole form, so the form is drawn again when it closes: back at the
@@ -923,165 +921,167 @@ export function KaizenForm({
   const ready = progress.requiredLeft === 0;
 
   return (
-    <View style={styles.column}>
-      <View style={styles.progressStrip}>
-        <Text style={styles.progressText}>
-          {t.progress(progress.done, progress.total)} · {ready ? t.readyToSubmit : t.requiredLeft(progress.requiredLeft)}
-        </Text>
-        <View style={styles.meter} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {/* M5: the step it gains slides in over the one motion; reduced motion makes it instant. */}
-          <Animated.View
-            style={[
-              styles.meterFill,
-              { transform: [{ scaleX: progress.done / progress.total }], transitionProperty: 'transform', ...transition },
-              reduced && { transitionDuration: 0 },
-            ]}
-          />
-        </View>
-      </View>
-      <ScrollView
-        ref={(node) => {
-          scroller.current = node;
-          required.scroll(node);
-        }}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        onScroll={(event) => {
-          scrollY.current = event.nativeEvent.contentOffset.y;
-        }}
-        scrollEventThrottle={16}
-      >
-        {/* The one slip: the Coordinator's reason. A refused Submit is a banner (S3). */}
-        {resubmitting && current?.reviewComment ? (
-          <Slip title={`${t.status.SENT_BACK} · ${t.coordinator}`}>
-            <SlipText>{current.reviewComment}</SlipText>
-          </Slip>
-        ) : null}
-        <ErrorBanner message={attempted && missingNames.length > 0 ? t.missingBanner(missingNames.length, missingNames.join(', ')) : null} />
-        <Muted>{t.savedAsYouGo}</Muted>
-
-        {KAIZEN_STEPS.map((step, index) => {
-          const isOpen = open === index;
-          const state = progress.states[index]!;
-          const flagged = attempted && state === 'required';
-          return (
-            <View
-              key={step}
-              ref={(node) => {
-                stepRefs.current[index] = node;
-              }}
-              collapsable={false}
-              onLayout={(event) => {
-                const waiting = afterOpen.current;
-                if (!waiting || waiting.index !== index || !isOpen) return;
-                afterOpen.current = null;
-                waiting.run(event.nativeEvent.layout.y);
-              }}
-            >
-              <Card style={styles.stepCard} {...(flagged ? { rail: 'crit' as const } : {})}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: isOpen }}
-                  onPress={() => {
-                    if (isOpen) {
-                      afterOpen.current = null;
-                      pinned.current = null;
-                      setOpen(-1);
-                    } else {
-                      openStep(index);
-                    }
-                  }}
-                  style={({ pressed }) => [styles.stepHead, pressed && styles.stepHeadPressed]}
-                >
-                  <Text style={styles.stepNo}>{String(index + 1).padStart(2, '0')}</Text>
-                  <Text style={styles.stepTitle}>{t.step[step]}</Text>
-                  <Text
-                    style={[
-                      styles.stepState,
-                      state === 'required' && styles.stepRequired,
-                      flagged && styles.stepMissing,
-                      state === 'done' && styles.stepDone,
-                    ]}
-                  >
-                    {state === 'done' ? t.done : state === 'required' ? t.required : t.optional}
-                  </Text>
-                </Pressable>
-                {isOpen ? (
-                  // Fades in as it opens (M2): no height animation, which fights the keyboard.
-                  <Animated.View entering={fadeIn} style={styles.stepBody}>
-                    {body(step)}
-                    {index < KAIZEN_STEPS.length - 1 ? (
-                      <Button
-                        title={t.next}
-                        icon="arrow-downward"
-                        variant="secondary"
-                        onPress={() => openStep(index + 1)}
-                      />
-                    ) : null}
-                  </Animated.View>
-                ) : null}
-              </Card>
-            </View>
-          );
-        })}
-
-        {/* Destructive, so after every step and well apart from Submit, and it asks first (plan 2.3). */}
-        {current?.status === 'DRAFT' ? (
-          <View style={styles.discard}>
-            <ConfirmAction
-              title={t.deleteDraft}
-              icon="delete"
-              question={t.deleteDraftQuestion}
-              confirmLabel={t.deleteDraft}
-              keepLabel={t.keep}
-              busy={discard.isPending}
-              onConfirm={() => {
-                haptic.destroyed();
-                discard.mutate();
-              }}
+    <LandOnTopContext.Provider value={showAtTop}>
+      <View style={styles.column}>
+        <View style={styles.progressStrip}>
+          <Text style={styles.progressText}>
+            {t.progress(progress.done, progress.total)} · {ready ? t.readyToSubmit : t.requiredLeft(progress.requiredLeft)}
+          </Text>
+          <View style={styles.meter} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {/* M5: the step it gains slides in over the one motion; reduced motion makes it instant. */}
+            <Animated.View
+              style={[
+                styles.meterFill,
+                { transform: [{ scaleX: progress.done / progress.total }], transitionProperty: 'transform', ...transition },
+                reduced && { transitionDuration: 0 },
+              ]}
             />
           </View>
-        ) : null}
-        {/* A `cause` is the phone's own database failing (Drizzle's message is only the query):
-            a sentence the person can act on, with the database's words beneath for whoever
-            reads the screenshot. Any other error is already written for people. */}
-        <ErrorBanner
-          message={error ? (error.cause ? t.notSaved : error.message) : null}
-          detail={error?.cause ? String(error.cause) : null}
-        />
-        <View style={styles.submit}>
-          <Button testID="kaizen-submit" quiet title={submitTitle} icon="send" busy={submit.isPending} onPress={() => submit.mutate()} />
         </View>
-      </ScrollView>
-      <KaizenPhotoViewer
-        photos={{ BEFORE: photoUri(current?.before), AFTER: photoUri(current?.after) }}
-        kind={viewing}
-        onClose={() => setViewing(null)}
-      />
-      {editing ? (
-        <KaizenPhotoEditor
-          source={editing.source}
-          {...(editing.steps ? { steps: editing.steps } : {})}
-          onCancel={() => {
-            if (editing.fresh) void discardProcessedPhoto(editing.fresh.uri);
-            setEditing(null);
+        <ScrollView
+          ref={(node) => {
+            scroller.current = node;
+            required.scroll(node);
           }}
-          onDone={(edited) => {
-            const image = edited?.image ?? editing.fresh;
-            if (image) {
-              photo.mutate({
-                kind: editing.kind,
-                image,
-                live: editing.live,
-                // The source stays on the device as the original, so this can be undone later.
-                edit: edited ? { original: editing.source, steps: edited.steps } : null,
-              });
-            }
-            setEditing(null);
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          onScroll={(event) => {
+            scrollY.current = event.nativeEvent.contentOffset.y;
           }}
+          scrollEventThrottle={16}
+        >
+          {/* The one slip: the Coordinator's reason. A refused Submit is a banner (S3). */}
+          {resubmitting && current?.reviewComment ? (
+            <Slip title={`${t.status.SENT_BACK} · ${t.coordinator}`}>
+              <SlipText>{current.reviewComment}</SlipText>
+            </Slip>
+          ) : null}
+          <ErrorBanner message={attempted && missingNames.length > 0 ? t.missingBanner(missingNames.length, missingNames.join(', ')) : null} />
+          <Muted>{t.savedAsYouGo}</Muted>
+
+          {KAIZEN_STEPS.map((step, index) => {
+            const isOpen = open === index;
+            const state = progress.states[index]!;
+            const flagged = attempted && state === 'required';
+            return (
+              <View
+                key={step}
+                ref={(node) => {
+                  stepRefs.current[index] = node;
+                }}
+                collapsable={false}
+                onLayout={(event) => {
+                  const waiting = afterOpen.current;
+                  if (!waiting || waiting.index !== index || !isOpen) return;
+                  afterOpen.current = null;
+                  waiting.run(event.nativeEvent.layout.y);
+                }}
+              >
+                <Card style={styles.stepCard} {...(flagged ? { rail: 'crit' as const } : {})}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isOpen }}
+                    onPress={() => {
+                      if (isOpen) {
+                        afterOpen.current = null;
+                        pinned.current = null;
+                        setOpen(-1);
+                      } else {
+                        openStep(index);
+                      }
+                    }}
+                    style={({ pressed }) => [styles.stepHead, pressed && styles.stepHeadPressed]}
+                  >
+                    <Text style={styles.stepNo}>{String(index + 1).padStart(2, '0')}</Text>
+                    <Text style={styles.stepTitle}>{t.step[step]}</Text>
+                    <Text
+                      style={[
+                        styles.stepState,
+                        state === 'required' && styles.stepRequired,
+                        flagged && styles.stepMissing,
+                        state === 'done' && styles.stepDone,
+                      ]}
+                    >
+                      {state === 'done' ? t.done : state === 'required' ? t.required : t.optional}
+                    </Text>
+                  </Pressable>
+                  {isOpen ? (
+                    // Fades in as it opens (M2): no height animation, which fights the keyboard.
+                    <Animated.View entering={fadeIn} style={styles.stepBody}>
+                      {body(step)}
+                      {index < KAIZEN_STEPS.length - 1 ? (
+                        <Button
+                          title={t.next}
+                          icon="arrow-downward"
+                          variant="secondary"
+                          onPress={() => openStep(index + 1)}
+                        />
+                      ) : null}
+                    </Animated.View>
+                  ) : null}
+                </Card>
+              </View>
+            );
+          })}
+
+          {/* Destructive, so after every step and well apart from Submit, and it asks first (plan 2.3). */}
+          {current?.status === 'DRAFT' ? (
+            <View style={styles.discard}>
+              <ConfirmAction
+                title={t.deleteDraft}
+                icon="delete"
+                question={t.deleteDraftQuestion}
+                confirmLabel={t.deleteDraft}
+                keepLabel={t.keep}
+                busy={discard.isPending}
+                onConfirm={() => {
+                  haptic.destroyed();
+                  discard.mutate();
+                }}
+              />
+            </View>
+          ) : null}
+          {/* A `cause` is the phone's own database failing (Drizzle's message is only the query):
+              a sentence the person can act on, with the database's words beneath for whoever
+              reads the screenshot. Any other error is already written for people. */}
+          <ErrorBanner
+            message={error ? (error.cause ? t.notSaved : error.message) : null}
+            detail={error?.cause ? String(error.cause) : null}
+          />
+          <View style={styles.submit}>
+            <Button testID="kaizen-submit" quiet title={submitTitle} icon="send" busy={submit.isPending} onPress={() => submit.mutate()} />
+          </View>
+        </ScrollView>
+        <KaizenPhotoViewer
+          photos={{ BEFORE: photoUri(current?.before), AFTER: photoUri(current?.after) }}
+          kind={viewing}
+          onClose={() => setViewing(null)}
         />
-      ) : null}
-    </View>
+        {editing ? (
+          <KaizenPhotoEditor
+            source={editing.source}
+            {...(editing.steps ? { steps: editing.steps } : {})}
+            onCancel={() => {
+              if (editing.fresh) void discardProcessedPhoto(editing.fresh.uri);
+              setEditing(null);
+            }}
+            onDone={(edited) => {
+              const image = edited?.image ?? editing.fresh;
+              if (image) {
+                photo.mutate({
+                  kind: editing.kind,
+                  image,
+                  live: editing.live,
+                  // The source stays on the device as the original, so this can be undone later.
+                  edit: edited ? { original: editing.source, steps: edited.steps } : null,
+                });
+              }
+              setEditing(null);
+            }}
+          />
+        ) : null}
+      </View>
+    </LandOnTopContext.Provider>
   );
 }
 

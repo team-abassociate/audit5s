@@ -16,6 +16,7 @@ import {
   type SavingResult,
 } from '@audit5s/domain';
 import type { KaizenStrings } from '../lib/kaizen-strings';
+import { useLandOnTop } from '../lib/land-on-top';
 import { createThemedStyles, useTheme } from '../lib/theme';
 import { Button, Field, Icon, Label, Muted, Segmented, SelectField } from './ui';
 
@@ -66,8 +67,12 @@ export function SavingCalculator({
   const item = (line: KaizenSavingLine, open: boolean): LineItem => ({ id: ids.current++, line, open });
   const [open, setOpen] = useState(false);
   const wasOpen = useRef(false);
+  const box = useRef<View | null>(null);
+  const land = useLandOnTop();
   useLayoutEffect(() => {
     if (wasOpen.current && !open) onFold?.();
+    // opened: the calculator's top lands at the top of the screen, like any topic opened
+    if (!wasOpen.current && open) land(box.current, true);
     wasOpen.current = open;
   }, [open]);
   const [items, setItems] = useState<LineItem[]>(() => (initial ?? []).map((line) => item(line, false)));
@@ -120,7 +125,7 @@ export function SavingCalculator({
 
   if (!open) {
     return (
-      <View style={styles.calc}>
+      <View ref={box} collapsable={false} style={styles.calc}>
         {list}
         {items.length ? <SavingTable lines={lines} names={names} t={t} total={summary} /> : null}
         <Button
@@ -135,7 +140,7 @@ export function SavingCalculator({
   }
 
   return (
-    <View style={styles.calc}>
+    <View ref={box} collapsable={false} style={styles.calc}>
       <Muted>{t.intro}</Muted>
       {list}
       {items.map((i) => (
@@ -286,6 +291,12 @@ function SavingLineEditor({
   const styles = useStyles();
   const theme = useTheme();
   const type = SAVING_TYPES[line.type];
+  // Opened by its header, or added and opened: its header lands at the top of the screen.
+  const box = useRef<View | null>(null);
+  const land = useLandOnTop();
+  useLayoutEffect(() => {
+    if (open) land(box.current, true);
+  }, [open]);
   const result = calcSavingLine(line);
   const missing = result ? [] : missingSavingInputs(line);
   const shown = upgradeSavingLine(line).values; // older saved lines read with today's fields
@@ -343,7 +354,7 @@ function SavingLineEditor({
   };
 
   return (
-    <View style={styles.line}>
+    <View ref={box} collapsable={false} style={styles.line}>
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Linking, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -34,6 +34,7 @@ import { api, ApiError, problemMessage } from '../lib/api';
 import { ROLE_LABELS } from '../lib/labels';
 import { useSession } from '../lib/session';
 import { createThemedStyles, useTheme } from '../lib/theme';
+import { landOnTop } from '../lib/land-on-top';
 import { leaveScreen } from '../lib/leave-screen';
 import { ScorecardButton } from './scorecard-button';
 
@@ -65,6 +66,18 @@ export function UnitDetail({ unitId, addZone }: { unitId: string; addZone?: bool
   useEffect(() => {
     if (addZone) setZoneOpen('new');
   }, [addZone]);
+
+  // A Zone, the add-Zone form or the Details form opened: its heading lands at the top of the
+  // screen, like every topic opened in the app (owner, 2026-11-29).
+  const scroller = useRef<ScrollView | null>(null);
+  const zoneBoxes = useRef(new Map<string, View | null>());
+  const detailsBox = useRef<View | null>(null);
+  useLayoutEffect(() => {
+    if (zoneOpen !== null) landOnTop(scroller.current, zoneBoxes.current.get(zoneOpen), theme.space.sm);
+  }, [zoneOpen]);
+  useLayoutEffect(() => {
+    if (editing) landOnTop(scroller.current, detailsBox.current, theme.space.sm);
+  }, [editing]);
 
   const mayEdit = can('unit', 'update_profile');
   const mayGrant = can('unit_membership', 'create');
@@ -164,6 +177,7 @@ export function UnitDetail({ unitId, addZone }: { unitId: string; addZone?: bool
 
   return (
     <ScrollView
+      ref={scroller}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
       refreshControl={
@@ -176,12 +190,14 @@ export function UnitDetail({ unitId, addZone }: { unitId: string; addZone?: bool
       {can('audit', 'read') ? <UnitAuditDays unitId={unitId} /> : null}
 
       {editing ? (
-        <UnitForm
-          unit={u}
-          canRename={can('unit', 'update_identity')}
-          onSaved={() => setEditing(false)}
-          onCancel={() => setEditing(false)}
-        />
+        <View ref={detailsBox} collapsable={false}>
+          <UnitForm
+            unit={u}
+            canRename={can('unit', 'update_identity')}
+            onSaved={() => setEditing(false)}
+            onCancel={() => setEditing(false)}
+          />
+        </View>
       ) : (
         <Card>
           <CardHeader
@@ -219,11 +235,18 @@ export function UnitDetail({ unitId, addZone }: { unitId: string; addZone?: bool
         ) : null}
         {can('user', 'create') && zoneOpen === null ? <ImportList kind="auditors" unitId={unitId} importedAt={null} /> : null}
         {zoneOpen === 'new' ? (
-          <ZoneForm unitId={unitId} existing={zoneList} onDone={() => setZoneOpen(null)} />
+          <View ref={(node) => void zoneBoxes.current.set('new', node)} collapsable={false}>
+            <ZoneForm unitId={unitId} existing={zoneList} onDone={() => setZoneOpen(null)} />
+          </View>
         ) : null}
         {zoneList.map((zone, index) =>
           zoneOpen === zone.id ? (
-            <View key={zone.id} style={styles.item}>
+            <View
+              key={zone.id}
+              ref={(node) => void zoneBoxes.current.set(zone.id, node)}
+              collapsable={false}
+              style={styles.item}
+            >
               {/* The open Zone's head folds it away again, without saving — Cancel's job, in reach. */}
               <Pressable
                 accessibilityRole="button"
