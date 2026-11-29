@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Tabs, useRouter } from 'expo-router';
 import type { Audit, AuditAssignment, Page, Unit } from '@audit5s/contracts';
 import { groupAuditsByUnit, zoneTags } from '@audit5s/domain';
-import { AuditCard, ResumeSlip } from '../../components/audit-card';
+import { AuditCard, DeviceKey, ResumeSlip } from '../../components/audit-card';
 import { InUnit, UnitSectionHead, ZoneTags, unitSections } from '../../components/audit-groups';
 import { CallCrossAuditSheet, CrossAuditRoundCard, roundsOnBoard, useCrossAuditRounds } from '../../components/cross-audit-round';
 import {
@@ -223,6 +223,7 @@ export default function AuditsScreen() {
           }
         />
       ) : null}
+      {board === 'ACTIVE' ? <DeviceKey auditIds={shownAudits.map((audit) => audit.id)} /> : null}
     </>
   );
   const empty = current.isLoading ? (

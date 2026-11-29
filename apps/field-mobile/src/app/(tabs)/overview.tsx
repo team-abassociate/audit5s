@@ -33,7 +33,7 @@ import {
 import { api } from '../../lib/api';
 import { formatDate, formatPct } from '../../lib/format';
 import { isRunning } from '../../lib/labels';
-import { AuditCard, ResumeSlip } from '../../components/audit-card';
+import { AuditCard, DeviceKey, ResumeSlip } from '../../components/audit-card';
 import { AuditGroupList } from '../../components/audit-groups';
 import { AuditsElsewhere } from '../../components/audits-elsewhere';
 import { CallCrossAuditSheet } from '../../components/cross-audit-round';
@@ -269,6 +269,7 @@ function ManagementOverview() {
             title={oneUnit && ownUnitName ? `Auditing now · ${ownUnitName}` : 'Auditing now'}
             description={active.data && running.length === 0 ? 'Nobody is auditing right now.' : null}
           />
+          <DeviceKey auditIds={listed} />
           <AuditGroupList
             groups={groupAuditsByUnit(running.slice(0, 5), (audit) => audit)}
             showUnit={!oneUnit}
