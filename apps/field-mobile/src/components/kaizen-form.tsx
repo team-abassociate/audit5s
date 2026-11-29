@@ -490,6 +490,17 @@ export function KaizenForm({
     }
   }
 
+  /** The calculator writes the two rupee boxes: a pending hand edit to either is dropped. */
+  function takeSaving(annualSaving: string, implementationCost: string) {
+    for (const field of ['annualSaving', 'implementationCost'] as const) {
+      clearTimeout(timers.current.get(field));
+      timers.current.delete(field);
+      dirty.current.delete(field);
+    }
+    setTexts((all) => (all ? { ...all, annualSaving, implementationCost } : all));
+    setFieldError((errors) => ({ ...errors, annualSaving: undefined, implementationCost: undefined }));
+  }
+
   /** The calculator's working as last written, or as saved. */
   function savedCalc(): KaizenSavingCalc | null {
     return calcRef.current !== undefined ? calcRef.current : (savedRef.current.savingCalc ?? null);
@@ -852,14 +863,13 @@ export function KaizenForm({
               initial={savedCalc()?.lines ?? null}
               t={t.calc}
               onUse={({ annualSaving, implementationCost, savingCalc }) => {
-                for (const field of ['annualSaving', 'implementationCost'] as const) {
-                  clearTimeout(timers.current.get(field));
-                  timers.current.delete(field);
-                  dirty.current.delete(field);
-                }
-                setTexts((all) => (all ? { ...all, annualSaving: String(annualSaving), implementationCost: String(implementationCost) } : all));
-                setFieldError((errors) => ({ ...errors, annualSaving: undefined, implementationCost: undefined }));
+                takeSaving(String(annualSaving), String(implementationCost));
                 save.mutate({ annualSaving, implementationCost, savingCalc });
+              }}
+              onClear={() => {
+                // the last saving was crossed off: the rupee boxes it filled go with it
+                takeSaving('', '');
+                save.mutate({ annualSaving: null, implementationCost: null, savingCalc: null });
               }}
             />
             {textField('annualSaving')}

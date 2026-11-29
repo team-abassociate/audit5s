@@ -203,6 +203,10 @@ export interface KaizenStrings {
     use: string;
     close: string;
     working: string;
+    tableKaizen: string;
+    tableAnnual: string;
+    tableCost: string;
+    tableTotal: string;
   };
   submittedNote: string;
 
@@ -478,6 +482,10 @@ const EN: KaizenStrings = {
     use: 'Use this saving',
     close: 'Close',
     working: 'How the saving was worked out',
+    tableKaizen: 'Kaizen',
+    tableAnnual: 'Annual Saving',
+    tableCost: 'Cost of implementation',
+    tableTotal: 'Total',
   },
   submittedNote: 'Submitted. It reaches your Coordinator when there is signal.',
 
@@ -748,6 +756,10 @@ const HI: KaizenStrings = {
     use: 'यह बचत लें',
     close: 'बंद करें',
     working: 'बचत की गणना कैसे हुई',
+    tableKaizen: 'काइज़ेन',
+    tableAnnual: 'वार्षिक बचत',
+    tableCost: 'लागू करने की लागत',
+    tableTotal: 'कुल',
   },
   submittedNote: 'जमा हो गया। सिग्नल मिलने पर यह आपके कोऑर्डिनेटर तक पहुँचेगा।',
 
@@ -1018,6 +1030,10 @@ const MR: KaizenStrings = {
     use: 'ही बचत घ्या',
     close: 'बंद करा',
     working: 'बचतीची गणना कशी झाली',
+    tableKaizen: 'काइझेन',
+    tableAnnual: 'वार्षिक बचत',
+    tableCost: 'अंमलबजावणीचा खर्च',
+    tableTotal: 'एकूण',
   },
   submittedNote: 'सादर झाले. सिग्नल मिळाल्यावर ते तुमच्या कोऑर्डिनेटरकडे पोहोचेल.',
 

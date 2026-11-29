@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingCalc, type KaizenSavingLine } from '@audit5s/contracts';
 import {
   SAVING_SECS,
@@ -13,10 +13,11 @@ import {
   savingSummary,
   type SavingField,
   type SavingOption,
+  type SavingResult,
 } from '@audit5s/domain';
 import type { KaizenStrings } from '../lib/kaizen-strings';
-import { createThemedStyles } from '../lib/theme';
-import { Button, Field, Label, Muted, Segmented, SelectField } from './ui';
+import { createThemedStyles, useTheme } from '../lib/theme';
+import { Button, Field, Icon, Label, Muted, Segmented, SelectField } from './ui';
 
 /** Lines per Kaizen: enough for any sheet, and the working stays inside the contract's cap. */
 const MAX_LINES = 10;
@@ -27,51 +28,125 @@ export interface SavingCalcResult {
   savingCalc: KaizenSavingCalc;
 }
 
+interface LineItem {
+  /** Stable across removals, so a line keeps its open/closed state when one above it goes. */
+  id: number;
+  line: KaizenSavingLine;
+  open: boolean;
+}
+
 /**
  * The savings calculator in the Benefits step (owner, 2026-11-15): the Kaizen Sheet Maker's
  * saving types and formulas (`packages/domain` kaizen-savings), one line per saving. "Use"
  * hands the form the annual saving, the cost to implement and the working to keep with the
  * Kaizen. The arithmetic is the domain's; this only edits the inputs.
+ *
+ * Above the button, a list of the savings added, each with a cross to remove it (owner,
+ * 2026-11-29). Each line folds to its header, which carries that line's annual saving and
+ * cost; under "Use", a table lists every saving.
  */
 export function SavingCalculator({
   initial,
   t,
   onUse,
+  onClear,
 }: {
   initial: readonly KaizenSavingLine[] | null;
   t: KaizenStrings['calc'];
   onUse: (result: SavingCalcResult) => void;
+  /** The list lost its last saving that calculates: the Kaizen keeps no calculation. */
+  onClear: () => void;
 }) {
   const styles = useStyles();
+  const theme = useTheme();
+  const ids = useRef(0);
+  const item = (line: KaizenSavingLine, open: boolean): LineItem => ({ id: ids.current++, line, open });
   const [open, setOpen] = useState(false);
-  const [lines, setLines] = useState<KaizenSavingLine[]>(() => (initial ? [...initial] : []));
+  const [items, setItems] = useState<LineItem[]>(() => (initial ?? []).map((line) => item(line, false)));
+  const lines = items.map((i) => i.line);
+  const summary = savingSummary(lines);
+  const names = lineNames(lines);
+
+  /** Closed, a removal is kept at once (the list is what the Kaizen holds); open, it waits for "Use". */
+  const remove = (id: number) => {
+    const rest = items.filter((i) => i.id !== id);
+    setItems(rest);
+    if (open) return;
+    const restLines = rest.map((i) => i.line);
+    const kept = savingSummary(restLines);
+    if (kept) {
+      onUse({
+        annualSaving: kept.annualSaving,
+        implementationCost: kept.implementationCost,
+        savingCalc: { lines: restLines, working: kept.working },
+      });
+    } else {
+      setItems([]);
+      onClear();
+    }
+  };
+
+  const update = (id: number, change: (i: LineItem) => LineItem) =>
+    setItems((all) => all.map((i) => (i.id === id ? change(i) : i)));
+
+  const list = items.length ? (
+    <View style={styles.tray}>
+      {items.map((i, index) => (
+        <View key={i.id} style={styles.pill}>
+          <Text style={styles.pillText} numberOfLines={1}>
+            {names[index]}
+          </Text>
+          <Pressable
+            onPress={() => remove(i.id)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`${t.remove}: ${names[index]}`}
+            style={({ pressed }) => [styles.pillX, pressed && styles.pressed]}
+          >
+            <Icon name="close" color={theme.color.onSecondarySoft} size={16} />
+          </Pressable>
+        </View>
+      ))}
+    </View>
+  ) : null;
 
   if (!open) {
-    return <Button variant="secondary" icon="calculate" title={initial ? t.edit : t.open} onPress={() => setOpen(true)} testID="kaizen-calc-open" />;
+    return (
+      <View style={styles.calc}>
+        {list}
+        <Button
+          variant="secondary"
+          icon="calculate"
+          title={items.length ? t.edit : t.open}
+          onPress={() => setOpen(true)}
+          testID="kaizen-calc-open"
+        />
+      </View>
+    );
   }
-
-  const summary = savingSummary(lines);
-  const setValue = (index: number, values: KaizenSavingLine['values']) =>
-    setLines((all) => all.map((line, i) => (i === index ? { ...line, values: { ...line.values, ...values } } : line)));
 
   return (
     <View style={styles.calc}>
       <Muted>{t.intro}</Muted>
-      {lines.map((line, index) => (
+      {list}
+      {items.map((i) => (
         <SavingLineEditor
-          key={index}
-          line={line}
+          key={i.id}
+          line={i.line}
+          open={i.open}
           t={t}
-          onChange={(values) => setValue(index, values)}
-          onRemove={() => setLines((all) => all.filter((_, i) => i !== index))}
+          onToggle={() => update(i.id, (x) => ({ ...x, open: !x.open }))}
+          onChange={(values) => update(i.id, (x) => ({ ...x, line: { ...x.line, values: { ...x.line.values, ...values } } }))}
+          onRemove={() => remove(i.id)}
         />
       ))}
-      {lines.length < MAX_LINES ? (
+      {items.length < MAX_LINES ? (
         <SelectField
-          label={lines.length ? t.add : t.type}
+          label={items.length ? t.add : t.type}
           options={KAIZEN_SAVING_TYPES.map((type) => ({ value: type, label: SAVING_TYPES[type].label, detail: SAVING_TYPES[type].title }))}
           value={null}
-          onChange={(type) => setLines((all) => [...all, newSavingLine(type)])}
+          // the new line opens to be filled; the others fold away
+          onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
         />
       ) : null}
       {summary ? (
@@ -100,23 +175,126 @@ export function SavingCalculator({
           setOpen(false);
         }}
       />
+      {items.length ? <SavingTable lines={lines} names={names} t={t} total={summary} /> : null}
       <Button variant="secondary" title={t.close} onPress={() => setOpen(false)} />
+    </View>
+  );
+}
+
+/** Each line's name; a type added twice is numbered (Motion, Motion 2), so the list and table tell them apart. */
+function lineNames(lines: readonly KaizenSavingLine[]): string[] {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const n = (seen.get(line.type) ?? 0) + 1;
+    seen.set(line.type, n);
+    const label = SAVING_TYPES[line.type].label;
+    return n > 1 ? `${label} ${n}` : label;
+  });
+}
+
+/** What one line adds to the yearly saving: hard and soft only, as `savingTotals` counts it. */
+function lineAnnual(result: SavingResult | null): number | null {
+  return result && (result.cls === 'hard' || result.cls === 'soft') ? result.year : null;
+}
+
+/** The Annual saving / Cost to implement pair, at header size, for one line. */
+function LineFigures({ result, t }: { result: SavingResult | null; t: KaizenStrings['calc'] }) {
+  const styles = useStyles();
+  const figure = (label: string, value: number | null) => (
+    <View style={[styles.total, styles.totalSmall]}>
+      <Label fit>{label}</Label>
+      <Text style={styles.figureSmall} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {formatRupees(value)}
+      </Text>
+    </View>
+  );
+  return (
+    <View style={styles.totals}>
+      {figure(t.total, lineAnnual(result))}
+      {figure(t.cost, result ? result.inv : null)}
+    </View>
+  );
+}
+
+/**
+ * Every saving in three fixed columns. The columns keep their widths whatever the numbers;
+ * a name wraps inside its own column, and a figure shrinks to fit rather than wrap, so
+ * nothing shifts on a narrow phone.
+ */
+function SavingTable({
+  lines,
+  names,
+  t,
+  total,
+}: {
+  lines: readonly KaizenSavingLine[];
+  names: readonly string[];
+  t: KaizenStrings['calc'];
+  total: { annualSaving: number; implementationCost: number } | null;
+}) {
+  const styles = useStyles();
+  const name = (text: string, bold = false) => (
+    <View style={[styles.cell, styles.cellName]}>
+      <Text style={bold ? styles.headText : styles.cellText}>{text}</Text>
+    </View>
+  );
+  const money = (value: number | null, bold = false) => (
+    <View style={[styles.cell, styles.cellFigure, styles.cellRule]}>
+      <Text style={[styles.cellNumber, bold && styles.bold]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {formatRupees(value)}
+      </Text>
+    </View>
+  );
+  const head = (text: string) => (
+    <View style={[styles.cell, styles.cellFigure, styles.cellRule]}>
+      <Text style={[styles.headText, styles.right]}>{text}</Text>
+    </View>
+  );
+  return (
+    <View style={styles.table}>
+      <View style={[styles.row, styles.headRow]}>
+        {name(t.tableKaizen, true)}
+        {head(t.tableAnnual)}
+        {head(t.tableCost)}
+      </View>
+      {lines.map((line, i) => {
+        const result = calcSavingLine(line);
+        return (
+          <View key={i} style={[styles.row, styles.rowRule]}>
+            {name(names[i] ?? '')}
+            {money(lineAnnual(result))}
+            {money(result ? result.inv : null)}
+          </View>
+        );
+      })}
+      {total ? (
+        <View style={[styles.row, styles.rowRule, styles.totalRow]}>
+          {name(t.tableTotal, true)}
+          {money(total.annualSaving, true)}
+          {money(total.implementationCost, true)}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 function SavingLineEditor({
   line,
+  open,
   t,
+  onToggle,
   onChange,
   onRemove,
 }: {
   line: KaizenSavingLine;
+  open: boolean;
   t: KaizenStrings['calc'];
+  onToggle: () => void;
   onChange: (values: KaizenSavingLine['values']) => void;
   onRemove: () => void;
 }) {
   const styles = useStyles();
+  const theme = useTheme();
   const type = SAVING_TYPES[line.type];
   const result = calcSavingLine(line);
   const missing = result ? [] : missingSavingInputs(line);
@@ -176,23 +354,38 @@ function SavingLineEditor({
 
   return (
     <View style={styles.line}>
-      <Text style={styles.title}>{type.title}</Text>
-      <Muted>{type.note}</Muted>
-      {type.fields.filter((f) => savingFieldShown(line, f)).map(input)}
-      {result ? (
-        <View style={styles.result}>
-          <Text style={styles.headline}>{result.headline}</Text>
-          {result.warn ? <Text style={styles.warn}>{result.warn}</Text> : null}
-          {result.working.map((step, i) => (
-            <Text key={i} style={styles.step}>
-              {step}
-            </Text>
-          ))}
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={({ pressed }) => [styles.header, pressed && styles.pressed]}
+      >
+        <View style={styles.headerTop}>
+          <Text style={[styles.title, styles.grow]}>{type.title}</Text>
+          <Icon name={open ? 'expand-less' : 'expand-more'} color={theme.color.ink2} size={24} />
         </View>
-      ) : (
-        <Text style={styles.warn}>{`${t.missing} ${missing.join(', ')}`}</Text>
-      )}
-      <Button variant="danger" compact title={t.remove} onPress={onRemove} />
+        <LineFigures result={result} t={t} />
+      </Pressable>
+      {open ? (
+        <>
+          <Muted>{type.note}</Muted>
+          {type.fields.filter((f) => savingFieldShown(line, f)).map(input)}
+          {result ? (
+            <View style={styles.result}>
+              <Text style={styles.headline}>{result.headline}</Text>
+              {result.warn ? <Text style={styles.warn}>{result.warn}</Text> : null}
+              {result.working.map((step, i) => (
+                <Text key={i} style={styles.step}>
+                  {step}
+                </Text>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.warn}>{`${t.missing} ${missing.join(', ')}`}</Text>
+          )}
+          <Button variant="danger" compact title={t.remove} onPress={onRemove} />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -207,6 +400,10 @@ const useStyles = createThemedStyles((theme) => ({
     borderRadius: theme.radius.panel,
     backgroundColor: theme.color.surface,
   },
+  header: { gap: theme.space.sm },
+  headerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space.sm },
+  grow: { flex: 1 },
+  pressed: { opacity: 0.7 },
   choice: { gap: theme.space.xs },
   title: { fontFamily: theme.family.bold, fontSize: theme.font.panel, color: theme.color.ink },
   result: { gap: theme.space.xs, paddingTop: theme.space.sm, borderTopWidth: 1, borderTopColor: theme.color.ruleSoft },
@@ -222,6 +419,7 @@ const useStyles = createThemedStyles((theme) => ({
     borderRadius: theme.radius.panel,
     backgroundColor: theme.color.secondarySoft,
   },
+  totalSmall: { padding: theme.space.sm, borderRadius: theme.radius.control },
   figure: {
     fontFamily: theme.family.semibold,
     fontSize: theme.font.heading,
@@ -229,4 +427,53 @@ const useStyles = createThemedStyles((theme) => ({
     color: theme.color.onSecondarySoft,
     fontVariant: ['tabular-nums'],
   },
+  figureSmall: {
+    fontFamily: theme.family.semibold,
+    fontSize: theme.font.base,
+    color: theme.color.onSecondarySoft,
+    fontVariant: ['tabular-nums'],
+  },
+  // the list of savings added: pills in a tray, each with its own cross
+  tray: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: theme.space.sm,
+    padding: theme.space.sm,
+    borderRadius: theme.radius.panel,
+    backgroundColor: theme.color.chip,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space.xs,
+    maxWidth: '100%',
+    paddingLeft: theme.space.md,
+    paddingRight: theme.space.xs,
+    paddingVertical: theme.space.xs,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.color.secondarySoft,
+  },
+  pillText: { flexShrink: 1, fontFamily: theme.family.semibold, fontSize: theme.font.sm, color: theme.color.onSecondarySoft },
+  pillX: { padding: 2, borderRadius: theme.radius.pill },
+  // the table: fixed column shares (name 40%, two figures 30% each) so nothing moves with the numbers
+  table: { borderWidth: 1, borderColor: theme.color.rule, borderRadius: theme.radius.panel, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'stretch' },
+  rowRule: { borderTopWidth: 1, borderTopColor: theme.color.rule },
+  headRow: { backgroundColor: theme.color.chip },
+  totalRow: { backgroundColor: theme.color.secondarySoft },
+  cell: { paddingHorizontal: theme.space.sm, paddingVertical: theme.space.sm, justifyContent: 'center' },
+  cellName: { flex: 4 },
+  cellFigure: { flex: 3, alignItems: 'flex-end' },
+  cellRule: { borderLeftWidth: 1, borderLeftColor: theme.color.rule },
+  headText: { fontFamily: theme.family.semibold, fontSize: theme.font.sm, color: theme.color.ink },
+  right: { textAlign: 'right' },
+  cellText: { fontFamily: theme.family.regular, fontSize: theme.font.sm, color: theme.color.ink },
+  cellNumber: {
+    fontFamily: theme.family.medium,
+    fontSize: theme.font.sm,
+    color: theme.color.ink,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
+  },
+  bold: { fontFamily: theme.family.semibold },
 }));
