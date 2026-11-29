@@ -21,44 +21,93 @@ let askedThisLaunch = false;
 /**
  * R-92: the auditor's open audits that another device holds, and the way to bring them here.
  *
- * A slip on the Overview names them. For a Consultant or Zone Leader still signed in on the
- * other device, the question also opens by itself after sign-in: their audit moves only once
- * that device is signed out, and the button here does that. A Super Admin or Coordinator is
- * asked only whether to continue here.
+ * A slip names them, unless the screen already lists them (`listed`, audit ids): a management
+ * board's "Auditing now" card says where each one is and brings it here itself (owner,
+ * 2026-11-29), so the top of the screen does not repeat the list below it. For a Consultant or
+ * Zone Leader still signed in on the other device, the question also opens by itself after
+ * sign-in: their audit moves only once that device is signed out, and the button here does
+ * that. A Super Admin or Coordinator is asked only whether to continue here.
  *
- * With more than one, the auditor ticks which to bring here; nothing is ticked to begin with.
- * The rest stay where they are. Signing out of a device leaves its audits' locks alone and
- * never wipes its unsynced work (§9.7), so an audit left behind on a signed-out phone carries
- * on there once they sign back in.
+ * Signing out of a device leaves its audits' locks alone and never wipes its unsynced work
+ * (§9.7), so an audit left behind on a signed-out phone carries on there once they sign back in.
  */
-export function AuditsElsewhere() {
+export function AuditsElsewhere({ listed = [] }: { listed?: readonly string[] }) {
   const { user } = useSession();
   const elsewhere = useAuditsElsewhere();
-  const continueHere = useContinueHere();
-  const resume = useResumeAudit();
-  const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<readonly string[]>([]);
+  // The ids the question is about: every audit when it opened by itself, the slip's when tapped.
+  const [asking, setAsking] = useState<readonly string[] | null>(null);
 
   const items = elsewhere.data ?? [];
   const signsOut = !movesWithoutSignOut(user?.role);
   const mustSignOut = signsOut && items.some((item) => item.stillSignedIn);
 
-  const show = () => {
-    setPicked([]);
-    continueHere.reset();
-    setOpen(true);
-  };
-
   useEffect(() => {
     if (mustSignOut && !askedThisLaunch) {
       askedThisLaunch = true;
-      setPicked([]);
-      setOpen(true);
+      setAsking(items.map((item) => item.audit.id));
     }
+    // Once per launch, on the first answer that needs it.
   }, [mustSignOut]);
 
   if (items.length === 0) return null;
 
+  const unlisted = items.filter((item) => !listed.includes(item.audit.id));
+  const unlistedSignOut = signsOut && unlisted.some((item) => item.stillSignedIn);
+  const count = unlisted.length === 1 ? 'An audit' : `${unlisted.length} audits`;
+
+  return (
+    <>
+      {unlisted.length > 0 ? (
+        <SlipStack
+          rows={[
+            {
+              tone: 'slip',
+              title: `${count} of yours ${unlisted.length === 1 ? 'is' : 'are'} open on ${whereOf(unlisted)}`,
+              detail: unlistedSignOut ? 'Sign out of it to continue here.' : 'Tap to continue here.',
+              onPress: () => setAsking(unlisted.map((item) => item.audit.id)),
+            },
+          ]}
+        />
+      ) : null}
+      <ContinueHereDialog
+        items={items.filter((item) => asking?.includes(item.audit.id))}
+        visible={asking !== null}
+        onClose={() => setAsking(null)}
+      />
+    </>
+  );
+}
+
+/**
+ * The question that brings audits held by another device here. With one audit it is a yes or
+ * no; with several the auditor ticks which to bring, nothing ticked to begin with, and the rest
+ * stay where they are. One audit brought here opens at the question it stopped on.
+ */
+export function ContinueHereDialog({
+  items,
+  visible,
+  onClose,
+}: {
+  items: readonly AuditElsewhere[];
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const { user } = useSession();
+  const continueHere = useContinueHere();
+  const resume = useResumeAudit();
+  const [picked, setPicked] = useState<readonly string[]>([]);
+
+  useEffect(() => {
+    if (visible) {
+      setPicked([]);
+      continueHere.reset();
+    }
+    // A fresh question each time it opens.
+  }, [visible]);
+
+  if (items.length === 0) return null;
+
+  const signsOut = !movesWithoutSignOut(user?.role);
   const several = items.length > 1;
   // One audit needs no choosing. With several, only the ticked ones move.
   const chosen = several ? items.filter((item) => picked.includes(item.audit.id)) : items;
@@ -66,15 +115,13 @@ export function AuditsElsewhere() {
   const about = chosen.length > 0 ? chosen : items;
   const signsOutChosen = signsOut && about.some((item) => item.stillSignedIn);
 
-  const where = whereOf(items);
-  const count = items.length === 1 ? 'An audit' : `${items.length} audits`;
   const toggle = (id: string, on: boolean) =>
     setPicked((current) => (on ? [...current, id] : current.filter((other) => other !== id)));
 
   const confirm = () =>
     continueHere.mutate(chosen, {
       onSuccess: () => {
-        setOpen(false);
+        onClose();
         // One audit goes straight back to the question it stopped on.
         if (chosen.length === 1) {
           const { audit } = chosen[0]!;
@@ -87,48 +134,36 @@ export function AuditsElsewhere() {
   const confirmLabel = several && chosen.length > 0 ? `${action} (${chosen.length})` : action;
 
   return (
-    <>
-      <SlipStack
-        rows={[
-          {
-            tone: 'slip',
-            title: `${count} of yours ${items.length === 1 ? 'is' : 'are'} open on ${where}`,
-            detail: mustSignOut ? 'Sign out of it to continue here.' : 'Tap to continue here.',
-            onPress: show,
-          },
-        ]}
-      />
-      <ChoiceDialog
-        visible={open}
-        title={signsOutChosen ? `Sign out of ${whereOf(about)}?` : several ? 'Which audits continue here?' : 'Continue here?'}
-        message={message(items, about, signsOutChosen)}
-        confirmLabel={confirmLabel}
-        cancelLabel="Not now"
-        busy={continueHere.isPending || resume.isPending}
-        confirmDisabled={chosen.length === 0}
-        error={continueHere.error ? problemMessage(continueHere.error) : null}
-        onConfirm={confirm}
-        onCancel={() => setOpen(false)}
-      >
-        {several ? (
-          // Grouped by Unit like every audit list (owner, 2026-11-27).
-          <AuditGroupList
-            groups={groupAuditsByUnit(items, ({ audit }) => audit)}
-            showUnit
-            noun={['audit', 'audits']}
-            keyOf={(item) => item.audit.id}
-            renderItem={(item) => (
-              <CheckRow
-                label={rowLabel(item)}
-                detail={detail(item, signsOut)}
-                checked={picked.includes(item.audit.id)}
-                onChange={(on) => toggle(item.audit.id, on)}
-              />
-            )}
-          />
-        ) : null}
-      </ChoiceDialog>
-    </>
+    <ChoiceDialog
+      visible={visible}
+      title={signsOutChosen ? `Sign out of ${whereOf(about)}?` : several ? 'Which audits continue here?' : 'Continue here?'}
+      message={message(items, about, signsOutChosen)}
+      confirmLabel={confirmLabel}
+      cancelLabel="Not now"
+      busy={continueHere.isPending || resume.isPending}
+      confirmDisabled={chosen.length === 0}
+      error={continueHere.error ? problemMessage(continueHere.error) : null}
+      onConfirm={confirm}
+      onCancel={onClose}
+    >
+      {several ? (
+        // Grouped by Unit like every audit list (owner, 2026-11-27).
+        <AuditGroupList
+          groups={groupAuditsByUnit(items, ({ audit }) => audit)}
+          showUnit
+          noun={['audit', 'audits']}
+          keyOf={(item) => item.audit.id}
+          renderItem={(item) => (
+            <CheckRow
+              label={rowLabel(item)}
+              detail={detail(item, signsOut)}
+              checked={picked.includes(item.audit.id)}
+              onChange={(on) => toggle(item.audit.id, on)}
+            />
+          )}
+        />
+      ) : null}
+    </ChoiceDialog>
   );
 }
 

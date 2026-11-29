@@ -119,6 +119,7 @@ function ManagementOverview() {
   const oneUnit = scope !== null && !scope.organizationWide && scope.unitIds.length === 1;
   // The Active board's audits — somebody is actually running them — for the list and the count.
   const running = (active.data?.data ?? []).filter((audit) => isRunning(audit.status));
+  const listed = running.slice(0, 5).map((audit) => audit.id);
 
   const addActions: Array<{ label: string; detail?: string; onPress: () => void }> = [];
   const coordinator = scope?.role === 'COORDINATOR';
@@ -186,8 +187,9 @@ function ManagementOverview() {
           }
         />
 
-        <AuditsElsewhere />
-        <ResumeSlip />
+        {/* Only for what "Auditing now" below does not show: its cards carry the rest. */}
+        <AuditsElsewhere listed={listed} />
+        <ResumeSlip listed={listed} />
 
         {/* The one slip: only when a human must act. */}
         {oldest ? (

@@ -203,7 +203,7 @@ export default function AuditsScreen() {
 
   const header = (
     <>
-      <ResumeSlip />
+      <ResumeSlip listed={board === 'ACTIVE' ? shownAudits.map((audit) => audit.id) : []} />
       <Segmented options={BOARDS} value={board} onChange={setBoard} />
       <ZoneFilterChips zones={zones} selected={zoneFilter.selected} onChange={zoneFilter.setSelected} />
       {roundCards.map((round) => (
