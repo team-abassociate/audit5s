@@ -12,7 +12,7 @@ import {
   type PhotoEditState,
   type PhotoEditStep,
 } from '../lib/capture/photo-edit';
-import { strokeAt, type MarkupColour, type Stroke } from '../lib/capture/photo-markup';
+import { rotateRect, strokeAt, type MarkupColour, type Stroke } from '../lib/capture/photo-markup';
 import { create } from 'zustand';
 import { discardProcessedPhoto, type ProcessedImage } from '../lib/capture/media';
 import { KAIZEN_STRINGS } from '../lib/kaizen-strings';
@@ -21,7 +21,12 @@ import { ledgerMarkup } from '../lib/ledger';
 import { createThemedStyles } from '../lib/theme';
 import { Button, ErrorBanner, Heading } from './ui';
 
-/** One screen, no modes (owner, 2026-11-30): a swatch picks the pen or the eraser; a corner drag always crops. */
+/**
+ * One screen, no modes (owner, 2026-11-30): a swatch picks the pen or the eraser; a corner drag
+ * always sets the crop box, and the Crop button that then appears cuts the photo at once, as a
+ * phone's camera app does. Marks and the box live side by side: draw then crop, or crop then
+ * draw, and neither undoes the other. "Use photo" still applies a box left uncut.
+ */
 type Tool = 'mark' | 'erase';
 type Grab = 'tl' | 'tr' | 'bl' | 'br' | null;
 
@@ -115,6 +120,11 @@ export function KaizenPhotoEditor({
   // What keeping the photo now would keep: a box being dragged, else a reopened photo's crop.
   const kept = crop ?? current.pendingCrop ?? null;
   const shownCrop = kept ?? whole;
+  // Something to cut: a box moved in from the edges, or a reopened photo's saved crop.
+  const croppable = kept !== null && !sameRect(wholePixels(kept), wholePixels(whole));
+  // How much history there was when the box was first moved: Undo takes back what came after
+  // it first, so a mark drawn after setting the box goes before the box does.
+  const cropFrom = useRef(0);
 
   const push = (next: PhotoEditState) => {
     // Through the ref: a drag can erase two marks before the next render.
@@ -122,7 +132,8 @@ export function KaizenPhotoEditor({
     live.current.current = next;
     setHistory((past) => [...past, before]);
     setCurrent(next);
-    setCrop(null);
+    // A box still being set stays: marks drawn or erased now are kept inside it when it is
+    // applied (owner, 2026-11-30: drawing used to drop the crop).
   };
   /** The mark under this point, if any, is gone. */
   const eraseAt = (at: { x: number; y: number }) => {
@@ -132,8 +143,8 @@ export function KaizenPhotoEditor({
   };
 
   // The responder lives for the whole screen, so it reads the latest values through here.
-  const live = useRef({ tool, colour, scale, image, shownCrop, current, push, eraseAt });
-  live.current = { tool, colour, scale, image, shownCrop, current, push, eraseAt };
+  const live = useRef({ tool, colour, scale, image, shownCrop, current, push, eraseAt, crop, historyLength: history.length });
+  live.current = { tool, colour, scale, image, shownCrop, current, push, eraseAt, crop, historyLength: history.length };
   const gesture = useRef<{ grab: Grab; rect: Rect; start: { x: number; y: number }; stroke: Stroke | null }>({
     grab: null,
     rect: whole,
@@ -171,6 +182,7 @@ export function KaizenPhotoEditor({
         if (zoom === 0) return;
         const { start, stroke, grab, rect } = gesture.current;
         if (grab) {
+          if (live.current.crop === null) cropFrom.current = live.current.historyLength;
           setCrop(moveCrop(rect, grab, moved.dx / zoom, moved.dy / zoom, picture, MIN_CROP_DP / zoom));
         } else if (active === 'erase') {
           // Along the whole way from the last position: a fast swipe reports few, far apart.
@@ -228,15 +240,29 @@ export function KaizenPhotoEditor({
     // Once, on opening: it fills in the state everything after it edits.
   }, []);
 
-  const rotate = () => run(async () => push(await applyPhotoStep(current, { type: 'rotate' })));
+  const rotate = () =>
+    run(async () => {
+      push(await applyPhotoStep(current, { type: 'rotate' }));
+      // A box being set turns with the photo rather than being lost.
+      if (crop) setCrop(rotateRect(crop, image.height));
+    });
+  /** The Crop button: the photo is cut now, so the person sees it cropped (owner, 2026-11-30). */
+  const applyCrop = () => {
+    if (!kept) return;
+    void run(async () => {
+      const { pendingCrop: _saved, ...base } = current;
+      void _saved;
+      push(await applyPhotoStep(base, { type: 'crop', rect: wholePixels(kept) }));
+      setCrop(null);
+    });
+  };
   const undo = () => {
-    // A crop still being set is the last thing done: Undo puts its corners back first.
-    if (crop) return setCrop(null);
+    // The box was set after everything still in the history: its corners go back first.
+    if (crop && history.length <= cropFrom.current) return setCrop(null);
     const previous = history[history.length - 1];
-    if (!previous) return;
+    if (!previous) return setCrop(null);
     setHistory(history.slice(0, -1));
     setCurrent(previous);
-    setCrop(null);
   };
   const finish = () => {
     if (current === opened.current && crop === null) return onDone(null);
@@ -304,6 +330,11 @@ export function KaizenPhotoEditor({
           <View style={styles.flex}>
             <Button title={t.rotate} icon="rotate-right" variant="secondary" compact disabled={busy} onPress={() => void rotate()} />
           </View>
+          {croppable ? (
+            <View style={styles.flex}>
+              <Button testID="kaizen-photo-crop" title={t.crop} icon="crop" compact disabled={busy} onPress={applyCrop} />
+            </View>
+          ) : null}
           <View style={styles.flex}>
             <Button title={t.undo} icon="undo" variant="secondary" compact disabled={busy || (history.length === 0 && crop === null)} onPress={undo} />
           </View>
@@ -320,6 +351,10 @@ export function KaizenPhotoEditor({
       </View>
     </Modal>
   );
+}
+
+function sameRect(a: Rect, b: Rect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
 function wholePixels(rect: Rect): Rect {
