@@ -4,6 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSegments } from 'expo-router';
 import { readSyncStatus, type SyncDot } from '../lib/sync/status';
+import { getSyncMeta, setSyncMeta } from '../lib/db/catalogue.repository';
+import { listStuckPhotos } from '../lib/db/stuck-photos.repository';
 import { useLocalDatabase } from '../lib/db/provider';
 import { KAIZEN_STRINGS } from '../lib/kaizen-strings';
 import { useLanguage } from '../lib/language-provider';
@@ -82,17 +84,21 @@ export function SyncStatusBar() {
       {showSwitch ? <ModuleToggle current={inKaizen ? 'kaizen' : 'five-s'} /> : null}
 
       <View style={styles.side}>
-        <View
+        <Pressable
           style={styles.status}
           accessible
           accessibilityLiveRegion="polite"
           accessibilityLabel={detail ? `${label}. ${detail}` : label}
+          // Stuck photos: the bar opens the list of which and why.
+          {...(data.deadLetteredPhotos > 0
+            ? { accessibilityRole: 'button' as const, onPress: () => router.push('/sync-issues') }
+            : {})}
         >
           <View style={[styles.dot, { backgroundColor: dotColour(data.dot, theme) }]} />
           <Text style={styles.label} numberOfLines={showSwitch ? 2 : 1}>
             {label}
           </Text>
-        </View>
+        </Pressable>
         <View style={styles.actionRow}>
           {detail ? (
             <Text style={styles.detail} numberOfLines={2} importantForAccessibility="no">
@@ -119,7 +125,7 @@ export function SyncStatusBar() {
  * is that person: without it an item the server once refused — and everything queued
  * behind it — could never be sent again, even after the cause was fixed.
  */
-function useRetrySync() {
+export function useRetrySync() {
   const database = useLocalDatabase();
   const queryClient = useQueryClient();
   const { sync } = useSync();
@@ -139,37 +145,52 @@ function useRetrySync() {
  *
  * The red bar alone sits on the tabs, and an auditor mid-audit or with no wish to sign out
  * never sees the logout gate. So once a photo dead-letters — on any screen — the phone says
- * so and offers the retry. It asks again only when more photos join the stuck ones.
+ * so and offers the retry, or the list of which photos and why.
+ *
+ * It asks once per stuck photo, remembered on the device: a reload or a new tab does not ask
+ * again about the same photos (owner, 2026-11-30: "four photos" came back at every visit).
+ * The red bar keeps saying it, and opens the list.
  */
 export function StuckPhotosPrompt() {
   const database = useLocalDatabase();
-  const { mutate: retry } = useRetrySync();
-  const stuck =
-    useQuery({
-      queryKey: ['local', 'sync-status'],
-      queryFn: () => readSyncStatus(database),
-      refetchInterval: 5_000,
-    }).data?.deadLetteredPhotos ?? 0;
-  const told = useRef(0);
+  const router = useRouter();
+  const stuck = useQuery({
+    queryKey: ['local', 'stuck-photos'],
+    queryFn: () => listStuckPhotos(database),
+    refetchInterval: 5_000,
+  }).data;
+  const asking = useRef(false);
+  const ids = (stuck ?? []).map((photo) => photo.entityId).sort().join(',');
 
   useEffect(() => {
-    if (stuck <= told.current) {
-      told.current = Math.min(told.current, stuck);
-      return;
-    }
-    told.current = stuck;
-    Alert.alert(
-      stuck === 1 ? 'A photo could not be uploaded' : `${stuck} photos could not be uploaded`,
-      'They are safe on this phone. The automatic tries have stopped; check the connection and tap Retry upload.',
-      [
-        { text: 'Later', style: 'cancel' },
-        { text: 'Retry upload', onPress: () => retry() },
-      ],
-    );
-  }, [stuck, retry]);
+    if (!stuck || asking.current) return;
+    void (async () => {
+      const told = new Set((await getSyncMeta(database, STUCK_TOLD_KEY))?.split(',').filter(Boolean) ?? []);
+      const fresh = stuck.filter((photo) => !told.has(photo.entityId));
+      // Forget the ones that went (uploaded or removed), so one stuck again later is told again.
+      await setSyncMeta(database, STUCK_TOLD_KEY, stuck.map((photo) => photo.entityId).filter((id) => told.has(id)).join(','));
+      if (fresh.length === 0) return;
+      asking.current = true;
+      await setSyncMeta(database, STUCK_TOLD_KEY, ids);
+      const n = stuck.length;
+      Alert.alert(
+        n === 1 ? 'A photo could not be uploaded' : `${n} photos could not be uploaded`,
+        'They are safe on this phone, but the automatic tries have stopped. See which photos and why, and retry or remove them there.',
+        [
+          { text: 'Later', style: 'cancel', onPress: () => (asking.current = false) },
+          // One action: in a browser each button is its own dialog. The list has Retry.
+          { text: 'See which', onPress: () => ((asking.current = false), router.push('/sync-issues')) },
+        ],
+        { onDismiss: () => (asking.current = false) },
+      );
+    })();
+  }, [ids, stuck, database, router]);
 
   return null;
 }
+
+/** The stuck photos the popup has already told about, comma-separated ids (sync_meta). */
+const STUCK_TOLD_KEY = 'stuck_photos_told';
 
 /**
  * 5S | KAIZEN, one tap from every tab: the module open now is filled in ink, the other is the
@@ -224,7 +245,7 @@ function describe(status: {
 }): string {
   if (status.deadLetteredPhotos > 0) {
     const n = status.deadLetteredPhotos;
-    return `${n} photo${n === 1 ? '' : 's'} not uploaded — tap Retry`;
+    return `${n} photo${n === 1 ? '' : 's'} not uploaded — tap to see why`;
   }
   if (status.deadLettered > 0) {
     return `${status.deadLettered} item${status.deadLettered === 1 ? '' : 's'} need attention`;
