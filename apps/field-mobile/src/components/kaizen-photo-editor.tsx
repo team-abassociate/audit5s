@@ -19,10 +19,11 @@ import { KAIZEN_STRINGS } from '../lib/kaizen-strings';
 import { useLanguage } from '../lib/language-provider';
 import { ledgerMarkup } from '../lib/ledger';
 import { createThemedStyles } from '../lib/theme';
-import { Button, ErrorBanner, Muted, Segmented } from './ui';
+import { Button, ErrorBanner, Heading } from './ui';
 
-type Tool = 'highlight' | 'erase' | 'crop';
-type Grab = 'tl' | 'tr' | 'bl' | 'br' | 'move' | null;
+/** One screen, no modes (owner, 2026-11-30): a swatch picks the pen or the eraser; a corner drag always crops. */
+type Tool = 'mark' | 'erase';
+type Grab = 'tl' | 'tr' | 'bl' | 'br' | null;
 
 /** How thick each mark is on screen, so it reads the same on any photo. */
 const STROKE_DP: Record<MarkupColour, number> = { yellow: 22, red: 5 };
@@ -100,7 +101,7 @@ export function KaizenPhotoEditor({
   // The state it opened in: finishing here changes nothing, however it got back here.
   const opened = useRef(current);
   const [replayed, setReplayed] = useState(steps.length === 0);
-  const [tool, setTool] = useState<Tool>('highlight');
+  const [tool, setTool] = useState<Tool>('mark');
   const [colour, setColour] = useState<MarkupColour>('yellow');
   const [drawing, setDrawing] = useState<Stroke | null>(null);
   const [crop, setCrop] = useState<Rect | null>(null);
@@ -151,23 +152,27 @@ export function KaizenPhotoEditor({
         const { tool: active, colour: ink, scale: zoom, shownCrop: rect } = live.current;
         if (zoom === 0) return;
         const start = { x: event.nativeEvent.locationX / zoom, y: event.nativeEvent.locationY / zoom };
-        if (active === 'highlight') {
+        // A corner is a crop whatever the tool, so cropping needs no mode of its own.
+        const grab = grabOf(rect, start, HANDLE_REACH_DP / zoom);
+        if (grab) {
+          gesture.current = { ...gesture.current, start, rect, grab, stroke: null };
+        } else if (active === 'mark') {
           const stroke = { colour: ink, width: STROKE_DP[ink] / zoom, points: [start] };
-          gesture.current = { ...gesture.current, start, stroke };
+          gesture.current = { ...gesture.current, start, grab: null, stroke };
           setDrawing(stroke);
         } else if (active === 'erase') {
           gesture.current = { ...gesture.current, start, grab: null, stroke: null };
           erasedTo.current = start;
           live.current.eraseAt(start);
-        } else {
-          gesture.current = { ...gesture.current, start, rect, grab: grabOf(rect, start, HANDLE_REACH_DP / zoom) };
         }
       },
       onPanResponderMove: (_event, moved: PanResponderGestureState) => {
         const { tool: active, scale: zoom, image: picture, eraseAt: erase } = live.current;
         if (zoom === 0) return;
         const { start, stroke, grab, rect } = gesture.current;
-        if (active === 'erase') {
+        if (grab) {
+          setCrop(moveCrop(rect, grab, moved.dx / zoom, moved.dy / zoom, picture, MIN_CROP_DP / zoom));
+        } else if (active === 'erase') {
           // Along the whole way from the last position: a fast swipe reports few, far apart.
           const from = erasedTo.current;
           const to = { x: start.x + moved.dx / zoom, y: start.y + moved.dy / zoom };
@@ -183,8 +188,6 @@ export function KaizenPhotoEditor({
           const longer = { ...stroke, points: [...stroke.points, point] };
           gesture.current.stroke = longer;
           setDrawing(longer);
-        } else if (grab) {
-          setCrop(moveCrop(rect, grab, moved.dx / zoom, moved.dy / zoom, picture, MIN_CROP_DP / zoom));
         }
       },
       onPanResponderRelease: () => {
@@ -226,12 +229,9 @@ export function KaizenPhotoEditor({
   }, []);
 
   const rotate = () => run(async () => push(await applyPhotoStep(current, { type: 'rotate' })));
-  const applyCrop = () =>
-    run(async () => {
-      push(await applyPhotoStep(current, { type: 'crop', rect: wholePixels(shownCrop) }));
-      setTool('highlight');
-    });
   const undo = () => {
+    // A crop still being set is the last thing done: Undo puts its corners back first.
+    if (crop) return setCrop(null);
     const previous = history[history.length - 1];
     if (!previous) return;
     setHistory(history.slice(0, -1));
@@ -249,15 +249,7 @@ export function KaizenPhotoEditor({
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
       <View style={[styles.screen, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
-        <Segmented<Tool>
-          options={[
-            { value: 'highlight', label: t.highlight },
-            { value: 'erase', label: t.erase },
-            { value: 'crop', label: t.crop },
-          ]}
-          value={tool}
-          onChange={setTool}
-        />
+        <Heading>{t.editPhoto}</Heading>
         <View
           style={styles.frame}
           onLayout={({ nativeEvent: { layout } }) => setFrame({ width: layout.width, height: layout.height })}
@@ -270,40 +262,50 @@ export function KaizenPhotoEditor({
                 {[...current.strokes, ...(drawing ? [drawing] : [])].map((stroke, index) => (
                   <StrokeView key={index} stroke={stroke} scale={scale} />
                 ))}
-                {tool === 'crop' || kept ? <CropOverlay rect={shownCrop} image={image} scale={scale} handles={tool === 'crop'} /> : null}
+                <CropOverlay rect={shownCrop} image={image} scale={scale} />
               </View>
             </View>
           ) : null}
         </View>
 
         <View style={styles.row}>
-          {tool === 'highlight' ? (
-            (Object.keys(ledgerMarkup) as MarkupColour[]).map((option) => (
+          {(Object.keys(ledgerMarkup) as MarkupColour[]).map((option) => {
+            const on = tool === 'mark' && colour === option;
+            return (
               <Pressable
                 key={option}
                 accessibilityRole="radio"
-                accessibilityState={{ checked: colour === option }}
+                accessibilityState={{ checked: on }}
                 accessibilityLabel={option === 'yellow' ? t.markerYellow : t.markerRed}
-                onPress={() => setColour(option)}
-                style={[styles.swatch, colour === option && styles.swatchOn]}
+                onPress={() => {
+                  setColour(option);
+                  setTool('mark');
+                }}
+                style={[styles.swatch, on && styles.swatchOn]}
               >
                 <View style={[styles.swatchInk, { backgroundColor: ledgerMarkup[option].hex }]} />
               </Pressable>
-            ))
-          ) : tool === 'erase' ? (
-            <View style={styles.eraseHint}>
-              <Muted>{current.strokes.length === 0 ? t.eraseNothing : t.eraseHint}</Muted>
+            );
+          })}
+          <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ checked: tool === 'erase', disabled: current.strokes.length === 0 }}
+            accessibilityLabel={t.erase}
+            accessibilityHint={current.strokes.length === 0 ? t.eraseNothing : t.eraseHint}
+            disabled={current.strokes.length === 0 && tool !== 'erase'}
+            onPress={() => setTool('erase')}
+            style={[styles.swatch, tool === 'erase' && styles.swatchOn, current.strokes.length === 0 && tool !== 'erase' && styles.swatchOff]}
+          >
+            {/* A drawn eraser block: the icon set has no eraser. */}
+            <View style={styles.eraser}>
+              <View style={styles.eraserTip} />
             </View>
-          ) : (
-            <View style={styles.flex}>
-              <Button title={t.applyCrop} icon="crop" compact disabled={crop === null} busy={busy} onPress={() => void applyCrop()} />
-            </View>
-          )}
+          </Pressable>
           <View style={styles.flex}>
             <Button title={t.rotate} icon="rotate-right" variant="secondary" compact disabled={busy} onPress={() => void rotate()} />
           </View>
           <View style={styles.flex}>
-            <Button title={t.undo} icon="undo" variant="secondary" compact disabled={busy || history.length === 0} onPress={undo} />
+            <Button title={t.undo} icon="undo" variant="secondary" compact disabled={busy || (history.length === 0 && crop === null)} onPress={undo} />
           </View>
         </View>
         <ErrorBanner message={failed ? t.editFailed : null} />
@@ -332,17 +334,10 @@ function grabOf(rect: Rect, at: { x: number; y: number }, reach: number): Grab {
   if (near(right, rect.y)) return 'tr';
   if (near(rect.x, bottom)) return 'bl';
   if (near(right, bottom)) return 'br';
-  return at.x >= rect.x && at.x <= right && at.y >= rect.y && at.y <= bottom ? 'move' : null;
+  return null;
 }
 
 function moveCrop(rect: Rect, grab: Exclude<Grab, null>, dx: number, dy: number, image: EditableImage, least: number): Rect {
-  if (grab === 'move') {
-    return {
-      ...rect,
-      x: Math.min(Math.max(rect.x + dx, 0), image.width - rect.width),
-      y: Math.min(Math.max(rect.y + dy, 0), image.height - rect.height),
-    };
-  }
   let left = rect.x;
   let top = rect.y;
   let right = rect.x + rect.width;
@@ -385,8 +380,10 @@ function StrokeView({ stroke, scale }: { stroke: Stroke; scale: number }) {
   );
 }
 
+const CORNER_DP = 24;
+
 /** What the crop would cut away is dimmed, with a corner mark at each of the four handles. */
-function CropOverlay({ rect, image, scale, handles }: { rect: Rect; image: EditableImage; scale: number; handles: boolean }) {
+function CropOverlay({ rect, image, scale }: { rect: Rect; image: EditableImage; scale: number }) {
   const styles = useStyles();
   const left = rect.x * scale;
   const top = rect.y * scale;
@@ -401,14 +398,13 @@ function CropOverlay({ rect, image, scale, handles }: { rect: Rect; image: Edita
       <View style={[styles.dim, { left: 0, top, width: left, height }]} />
       <View style={[styles.dim, { left: left + width, top, width: fullWidth - left - width, height }]} />
       <View style={[styles.cropBox, { left, top, width, height }]} />
-      {handles
-        ? [
-            [left, top],
-            [left + width, top],
-            [left, top + height],
-            [left + width, top + height],
-          ].map(([x, y], index) => <View key={index} style={[styles.handle, { left: x! - 9, top: y! - 9 }]} />)
-        : null}
+      {/* Corner brackets inside the box, so the photo's own edge never clips them. */}
+      <View style={[styles.corner, { left, top, borderLeftWidth: 4, borderTopWidth: 4 }]} />
+      <View style={[styles.corner, { left: left + width - CORNER_DP, top, borderRightWidth: 4, borderTopWidth: 4 }]} />
+      <View style={[styles.corner, { left, top: top + height - CORNER_DP, borderLeftWidth: 4, borderBottomWidth: 4 }]} />
+      <View
+        style={[styles.corner, { left: left + width - CORNER_DP, top: top + height - CORNER_DP, borderRightWidth: 4, borderBottomWidth: 4 }]}
+      />
     </View>
   );
 }
@@ -420,8 +416,6 @@ const useStyles = createThemedStyles((theme) => ({
   fill: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
   flex: { flex: 1 },
-  // As tall as the swatches it replaces, so the photo does not jump when the tool changes.
-  eraseHint: { flex: 1, minHeight: 48, justifyContent: 'center' },
   swatch: {
     width: 48,
     height: 48,
@@ -433,7 +427,19 @@ const useStyles = createThemedStyles((theme) => ({
   },
   swatchOn: { borderWidth: 2, borderColor: theme.color.ink },
   swatchInk: { width: 24, height: 24, borderRadius: theme.radius.pill },
+  swatchOff: { opacity: 0.4 },
+  eraser: {
+    width: 26,
+    height: 14,
+    borderRadius: 3,
+    borderWidth: 1.5,
+    borderColor: theme.color.ink,
+    backgroundColor: theme.color.surface,
+    overflow: 'hidden',
+    transform: [{ rotate: '-35deg' }],
+  },
+  eraserTip: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 9, backgroundColor: theme.color.rule },
   dim: { position: 'absolute', backgroundColor: theme.color.scrim },
   cropBox: { position: 'absolute', borderWidth: 2, borderColor: theme.color.surface },
-  handle: { position: 'absolute', width: 18, height: 18, borderRadius: theme.radius.pill, backgroundColor: theme.color.surface },
+  corner: { position: 'absolute', width: CORNER_DP, height: CORNER_DP, borderColor: theme.color.surface },
 }));
