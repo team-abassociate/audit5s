@@ -88,6 +88,7 @@ export interface KaizenStrings {
   /** R-94: take a submitted Kaizen back to edit it; `left` is how many edits remain. */
   reopen: (left: number) => string;
   reopenHint: string;
+  reopenApprovedHint: string;
   reopenUsed: string;
   notOnPhone: string;
   keep: string;
@@ -329,7 +330,8 @@ const EN: KaizenStrings = {
   continueDraft: 'Continue draft',
   reopen: (left) => `Edit Kaizen (${left} ${left === 1 ? 'edit' : 'edits'} left)`,
   reopenHint: 'Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.',
-  reopenUsed: 'This Kaizen has been edited twice after submitting. Ask your Coordinator to send it back if it needs more changes.',
+  reopenApprovedHint: 'Found a mistake? Edit it and submit again. It is approved already: after you resubmit, it goes back to your Coordinator to approve again.',
+  reopenUsed: 'This Kaizen has been edited twice after submitting, so it cannot be edited again.',
   notOnPhone: 'This Kaizen is not on this phone.',
   keep: 'Keep',
   close: 'Close',
@@ -613,7 +615,8 @@ const HI: KaizenStrings = {
   continueDraft: 'मसौदा जारी रखें',
   reopen: (left) => `काइज़ेन बदलें (${left} बार बाकी)`,
   reopenHint: 'कोई गलती मिली? उसे सुधारें और फिर से जमा करें। दोबारा जमा करने पर कोऑर्डिनेटर इसे देखेंगे।',
-  reopenUsed: 'यह काइज़ेन जमा करने के बाद दो बार बदला जा चुका है। और बदलाव चाहिए तो कोऑर्डिनेटर से इसे वापस भेजने को कहें।',
+  reopenApprovedHint: 'कोई गलती मिली? उसे सुधारें और फिर से जमा करें। यह मंज़ूर हो चुका है: दोबारा जमा करने पर यह फिर से मंज़ूरी के लिए कोऑर्डिनेटर के पास जाएगा।',
+  reopenUsed: 'यह काइज़ेन जमा करने के बाद दो बार बदला जा चुका है, अब इसे और नहीं बदला जा सकता।',
   notOnPhone: 'यह काइज़ेन इस फ़ोन पर नहीं है।',
   keep: 'रहने दें',
   close: 'बंद करें',
@@ -897,7 +900,8 @@ const MR: KaizenStrings = {
   continueDraft: 'मसुदा पुढे भरा',
   reopen: (left) => `काइझेन बदला (${left} वेळा बाकी)`,
   reopenHint: 'काही चूक दिसली? ती दुरुस्त करा आणि पुन्हा सादर करा. पुन्हा सादर केल्यावर कोऑर्डिनेटर ते पाहतील.',
-  reopenUsed: 'हे काइझेन सादर केल्यानंतर दोनदा बदलले आहे. आणखी बदल हवे असल्यास कोऑर्डिनेटरला ते परत पाठवायला सांगा.',
+  reopenApprovedHint: 'काही चूक दिसली? ती दुरुस्त करा आणि पुन्हा सादर करा. हे मंजूर झाले आहे: पुन्हा सादर केल्यावर ते पुन्हा मंजुरीसाठी कोऑर्डिनेटरकडे जाईल.',
+  reopenUsed: 'हे काइझेन सादर केल्यानंतर दोनदा बदलले आहे, आता ते पुन्हा बदलता येणार नाही.',
   notOnPhone: 'हे कायझेन या फोनवर नाही.',
   keep: 'राहू द्या',
   close: 'बंद करा',

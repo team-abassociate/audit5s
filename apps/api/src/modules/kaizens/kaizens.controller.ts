@@ -173,8 +173,8 @@ export class KaizensController {
   }
 
   /**
-   * R-94: the author takes their SUBMITTED Kaizen back to DRAFT to fix it, before review, at
-   * most twice. Idempotency-Key required: a retry must not spend a second reopen.
+   * R-94: the author takes their SUBMITTED or APPROVED Kaizen back to DRAFT to fix it, at most
+   * twice; resubmitted, it is reviewed again. Idempotency-Key required: a retry must not spend a second reopen.
    */
   @RequirePermission('kaizen', 'create')
   @Scope({ param: 'kaizenId', intent: 'write' })

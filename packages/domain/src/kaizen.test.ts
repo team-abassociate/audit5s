@@ -75,11 +75,12 @@ describe('the Kaizen state machine', () => {
     ).toBe(true);
   });
 
-  it('ends at APPROVED and REJECTED, and has no edge out of them', () => {
+  it('ends at REJECTED, and leaves APPROVED only by the author reopening it (R-94)', () => {
     for (const role of ['ZONE_LEADER', 'COORDINATOR', 'SUPER_ADMIN'] as const) {
-      expect(nextStatuses('kaizen', 'APPROVED', role)).toEqual([]);
       expect(nextStatuses('kaizen', 'REJECTED', role)).toEqual([]);
     }
+    expect(nextStatuses('kaizen', 'APPROVED', 'ZONE_LEADER')).toEqual(['DRAFT']);
+    expect(nextStatuses('kaizen', 'APPROVED', 'COORDINATOR')).toEqual(['DRAFT']);
     expect(nextStatuses('kaizen', 'SUBMITTED', 'COORDINATOR')).toEqual(['APPROVED', 'SENT_BACK', 'REJECTED']);
     // R-94: the author takes it back to fix it before review (the service caps it at two).
     expect(nextStatuses('kaizen', 'SUBMITTED', 'ZONE_LEADER')).toEqual(['DRAFT']);

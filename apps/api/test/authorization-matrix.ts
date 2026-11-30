@@ -1640,6 +1640,18 @@ export const ENDPOINT_MATRIX: EndpointExpectation[] = [
   },
   {
     method: 'POST',
+    path: '/api/v1/kaizens/:kaizenId/reopen',
+    description:
+      'kaizen:create — the author takes their SUBMITTED or APPROVED Kaizen back to DRAFT to edit ' +
+      'it (R-94), at most twice; Idempotency-Key required; audit_log in the same transaction',
+    expected: {
+      SUPER_ADMIN: { inScope: OK, outOfScope: NOT_FOUND },
+      ZONE_LEADER: { inScope: OK, outOfScope: NOT_FOUND },
+    },
+    coveredBy: 'kaizens.e2e.test.ts',
+  },
+  {
+    method: 'POST',
     path: '/api/v1/kaizens/:kaizenId/review',
     description:
       'kaizen:review — approve, send back or reject (a reason for the last two); Idempotency-Key ' +

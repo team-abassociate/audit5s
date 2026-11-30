@@ -25,7 +25,7 @@ import { createThemedStyles } from '../../lib/theme';
  * history. A Coordinator's is the server's alone (they record nothing offline, R-24).
  *
  * Below the sheet: *Edit & resubmit* for the author of a Kaizen sent back, *Edit Kaizen* for
- * the author of one still awaiting review (R-94: twice at most, online), the Review section
+ * the author of one awaiting review or approved (R-94: twice at most, online), the Review section
  * for a Coordinator on a SUBMITTED one (a reason required to send back or reject), and the
  * Kaizen Sheet PDF for anyone online.
  */
@@ -187,7 +187,9 @@ export default function KaizenDetailScreen() {
           />
         ) : null}
 
-        {local.data && online.data?.status === 'SUBMITTED' && view.status === 'SUBMITTED' ? (
+        {local.data &&
+        (online.data?.status === 'SUBMITTED' || online.data?.status === 'APPROVED') &&
+        view.status === online.data.status ? (
           online.data.reopenCount < KAIZEN_MAX_REOPENS ? (
             <View style={styles.reopen}>
               <ErrorBanner message={problemMessage(reopen.error)} />
@@ -199,7 +201,7 @@ export default function KaizenDetailScreen() {
                 busy={reopen.isPending}
                 onPress={() => reopen.mutate()}
               />
-              <Muted>{t.reopenHint}</Muted>
+              <Muted>{online.data.status === 'APPROVED' ? t.reopenApprovedHint : t.reopenHint}</Muted>
             </View>
           ) : (
             <Muted>{t.reopenUsed}</Muted>
