@@ -3297,10 +3297,11 @@ hand-over, not concurrent editing (STACK.md §8), so the outbox design is unchan
 saving line, so it sat below that line's inputs and the first-year figure was buried in each
 line's working. Now:
 
-- **One cost for the Kaizen, above "Use this saving".** The calculator has one "Cost of
-  implementation" box, typed once (blank is ₹0). It fills the sheet's cost to implement. Older
-  lines that still hold their own `inv` are read without it; the Kaizen's stored cost is what the
-  box opens with.
+- **A cost in each saving, before its working.** Every saving type ends its inputs with an
+  optional "Cost of implementation" (blank is ₹0), shown below the inputs and above the working
+  and "Remove this saving", so it is typed before the saving is worked out. The sheet's cost to
+  implement is the sum across savings. (A single box above "Use" was tried first, the same day,
+  and read as an afterthought; a calculation kept then opens with that cost on its first saving.)
 - **First year = annual saving − cost of implementation; second year on = the annual saving.**
   The calculator, its working, the web and phone forms, the Kaizen view and the A3 sheet all say
   so in those words. The cost is a one-time cost. The first year can be negative.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingLine } from '@audit5s/contracts';
-import { calcSavingLine, firstYearSaving, missingSavingInputs, newSavingLine, savingSummary, savingTotals, savingsText, type SavingResult } from './kaizen-savings';
+import { SAVING_TYPES, calcSavingLine, firstYearSaving, missingSavingInputs, newSavingLine, savingSummary, savingTotals, savingsText, type SavingResult } from './kaizen-savings';
 
 // Ported from the Kaizen Sheet Maker's tests/calc.test.js: the formulas against the plants' own Kaizen sheets.
 type Values = Record<string, string | number>;
@@ -21,9 +21,9 @@ describe('kaizen savings calculator', () => {
     // Kaizen 03: 1 manpower released (full 9-hr shift), Rs 600/day, 26 days → Rs 1,87,200
     eq(year('manpower', { t: 9, tUnit: 'hr', ops: 1, wage: 600, shift: 9, days: 26 }), 187200);
     // PLC: 15 rejections × Rs 15,000 → Rs 27,00,000; payback 3.7 months on Rs 8,40,000
-    const plc = calc({ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } });
+    const plc = calc({ type: 'rejection', values: { before: 15, after: 0, cost: 15000, inv: 840000 } });
     eq(Math.round(plc.year), 2700000);
-    ok(savingSummary([{ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } }], 840000)!.working.includes('= 3.7 months'));
+    ok(plc.working.some((w) => w.includes('= 3.7 months')));
     // Kaizen 07: scrap sold for Rs 10.5 lakh is one-time, never × 12
     const scrap = calc({ type: 'other', values: { desc: 'scrap sold', freq: 'once', monthly: 1050000, kind: 'hard' } });
     eq(scrap.once, 1050000); eq(scrap.year, 0);
@@ -52,7 +52,7 @@ describe('kaizen savings calculator', () => {
     // new lines get their unit defaults
     eq(newSavingLine('jobtime').values.jUnit, 'sec'); eq(newSavingLine('manpower').values.tUnit, 'hr');
     // Vidyut PLC sheet: net first year = 27,00,000 − 8,40,000, the cost typed once for the Kaizen
-    ok(savingSummary([{ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } }], 840000)!.working.includes('= Rs 18,60,000'));
+    ok(plc.working.some((w) => w.includes('= Rs 18,60,000')));
 
     // --- third round: the 8 wastes, environment, safety in rupees ---
     // rejection with only the selling price known: 75% of Rs 500 = Rs 375 lost per job; 10 jobs/month
@@ -114,15 +114,14 @@ describe('kaizen savings calculator', () => {
     expect(calc({ type: 'safety', values: { sev: 4, nb: 1, na: 0, wage: 15000, age: 30, loss: '', esi: 'no', ind: 1 } }).warn).toMatch(/loss of earning/);
   });
 
-  it('sums the sheet: hard + soft a year, one cost to implement, one-time and safety apart', () => {
+  it('sums the sheet: hard + soft a year, the costs of each saving, one-time and safety apart', () => {
     const lines: KaizenSavingLine[] = [
-      // an older line's own 'inv' is not read: the cost is one figure for the Kaizen
       { type: 'manpower', values: { t: 2, tUnit: 'hr', ops: 2, wage: 800, shift: 12, days: 26, inv: 5000 } },
-      { type: 'rejection', values: { before: 15, after: 0, cost: 15000 } },
+      { type: 'rejection', values: { before: 15, after: 0, cost: 15000, inv: 840000 } },
       { type: 'other', values: { desc: 'scrap sold', freq: 'once', monthly: 1050000, kind: 'hard' } },
-      { type: 'safety', values: { sev: 5, nb: 0.5, na: 0, wage: 20000, age: 40, off: 0, med: 0, esi: 'no', ind: 1 } },
+      { type: 'safety', values: { sev: 5, nb: 0.5, na: 0, wage: 20000, age: 40, off: 0, med: 0, esi: 'no', ind: 1, inv: 2000 } },
     ];
-    const summary = savingSummary(lines, 847000)!;
+    const summary = savingSummary(lines)!;
     expect(summary.annualSaving).toBe(83200 + 2700000);
     expect(summary.implementationCost).toBe(847000);
     expect(summary.firstYearSaving).toBe(83200 + 2700000 - 847000);
@@ -134,13 +133,17 @@ describe('kaizen savings calculator', () => {
     expect(summary.working).toContain('wage capped');
   });
 
-  it('takes the cost to implement off the first year only', () => {
+  it('takes the cost to implement off the first year only, and leaves it optional', () => {
     const line: KaizenSavingLine = { type: 'manpower', values: { t: 2, tUnit: 'hr', ops: 2, wage: 800, shift: 12, days: 26 } };
     const none = savingSummary([line])!;
     expect(none.implementationCost).toBe(0);
     expect(none.firstYearSaving).toBe(83200);
     expect(none.working).toContain('cost of implementation Rs 0 = Rs 83,200');
-    expect(savingSummary([line], 100000)!.firstYearSaving).toBe(-16800); // costs more than a year saves
+    expect(savingSummary([{ ...line, values: { ...line.values, inv: '' } }])!.firstYearSaving).toBe(83200); // blank is 0
+    expect(savingSummary([{ ...line, values: { ...line.values, inv: 100000 } }])!.firstYearSaving).toBe(-16800); // costs more than a year saves
+    // the cost is the last input of every saving: typed before the saving is worked out
+    for (const type of KAIZEN_SAVING_TYPES) expect(SAVING_TYPES[type].fields.at(-1)!.id).toBe('inv');
+    expect(missingSavingInputs(newSavingLine('manpower'))).toEqual([]);
     eq(firstYearSaving(83200, null), 83200);
     eq(firstYearSaving(83200, 3200), 80000);
   });

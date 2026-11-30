@@ -555,6 +555,14 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
   },
 };
 
+/**
+ * The cost to implement, typed in each saving below its inputs, so it is entered before the
+ * saving is worked out (owner, 2026-11-30). Optional: blank is ₹0. It comes off that saving's
+ * first year only, and the Kaizen's cost to implement is the sum across savings.
+ */
+const COST: SavingField = { id: 'inv', label: 'Cost of implementation', sub: 'optional: what was spent once to put it in; comes off the first year only', unit: 'Rs', def: '', optional: true };
+for (const T of Object.values(SAVING_TYPES)) T.fields = [...T.fields, COST];
+
 const SEVERITY: Record<number, string> = { 1: 'first aid', 2: 'medical treatment', 3: 'lost-time injury', 4: 'permanent partial disablement', 5: 'death / permanent total disablement' };
 function clamp15(n: number): number {
   return Math.min(5, Math.max(1, Math.round(n)));
@@ -619,17 +627,19 @@ export interface SavingResult {
   /** Safety: cost avoided per year, risk-based. */
   avoided?: number;
   cost?: number;
+  /** The cost to implement typed in this saving, ₹ (0 when blank). */
+  inv: number;
   headline: string;
   working: string[];
   warn: string;
   times?: { sev: number; before: number; after: number; drop: number };
 }
 
-function calcSafety(T: SavingType, g: V, s: S): SavingResult {
+function calcSafety(T: SavingType, g: V, s: S, inv: number): SavingResult {
   const sev = clamp15(g('sev')), drop = g('nb') - g('na');
   const work = ['Could happen ' + plain(g('nb')) + ' times a year before, ' + plain(g('na')) + ' after: ' + plain(drop) + ' fewer per year (' + SEVERITY[sev] + ')'];
   const out: SavingResult = {
-    type: 'safety', label: T.label, cls: 'avoid', year: 0, month: 0, avoided: 0, headline: '', working: work,
+    type: 'safety', label: T.label, cls: 'avoid', year: 0, month: 0, inv, avoided: 0, headline: '', working: work,
     warn: drop < 0 ? 'It could happen more often after the change.' : '',
     times: { sev, before: g('nb'), after: g('na'), drop },
   };
@@ -652,6 +662,7 @@ function calcSafety(T: SavingType, g: V, s: S): SavingResult {
     out.cost = cost;
     work.push('Cost avoided per year = ' + plain(drop) + ' fewer accidents × ' + rs(cost) + ' = ' + rs(out.avoided));
   }
+  if (inv > 0) work.push('Cost of implementation = ' + rs(inv) + (out.avoided! > 0 ? '; pays back in ' + fmt(inv / (out.avoided! / 12), 1) + ' months of cost avoided' : ''));
   out.headline = 'Accidents per year ' + plain(g('nb')) + ' → ' + plain(g('na')) + (out.avoided ? '; ' + rs(out.avoided) + ' per year avoided' : '');
   return out;
 }
@@ -667,34 +678,35 @@ export function calcSavingLine(line: KaizenSavingLine): SavingResult | null {
     else n[k] = num(x);
   }
   const g: V = (key) => n[key] ?? NaN;
-  // An older line may still hold its own 'inv': the cost is now one figure for the whole
-  // Kaizen (the form's cost to implement), so it is not read here.
+  const inv = Number.isFinite(g('inv')) && g('inv') > 0 ? g('inv') : 0;
 
-  if (T.safety || !T.calc) return calcSafety(T, g, s);
+  if (T.safety || !T.calc) return calcSafety(T, g, s, inv);
 
   const r = T.calc(g, s);
   const cls = r.cls ?? T.cls, extra = r.after ?? [];
   if (r.once !== undefined) {
-    return { type: line.type, label: T.label, cls, once: r.once, month: 0, year: 0,
-      headline: rs(r.once) + ' one-time', working: [...r.working, ...extra], warn: r.warn ?? '' };
+    return { type: line.type, label: T.label, cls, once: r.once, month: 0, year: 0, inv,
+      headline: rs(r.once) + ' one-time', working: [...r.working, ...(inv > 0 ? ['Cost of implementation = ' + rs(inv)] : []), ...extra], warn: r.warn ?? '' };
   }
   const month = r.month ?? NaN, year = month * 12;
   const working = [...r.working, 'Per year = ' + rs(month, 2) + ' × 12 = ' + rs(year)];
-  return { type: line.type, label: T.label, cls, ...(r.day !== undefined ? { day: r.day } : {}), month, year,
+  if (inv > 0) working.push(...firstYearText(year, inv));
+  return { type: line.type, label: T.label, cls, ...(r.day !== undefined ? { day: r.day } : {}), month, year, inv,
     headline: rs(year) + ' per year', working: [...working, ...extra], warn: r.warn ?? '' };
 }
 
-export interface SavingTotals { hard: number; soft: number; total: number; count: number; safety: number; oneTime: number; avoided: number }
+export interface SavingTotals { hard: number; soft: number; inv: number; total: number; count: number; safety: number; oneTime: number; avoided: number }
 
 /** Totals across all lines of one Kaizen. `total` (hard + soft, per year) is the sheet's annual saving. */
 export function savingTotals(results: readonly (SavingResult | null)[]): SavingTotals {
-  const t: SavingTotals = { hard: 0, soft: 0, total: 0, count: results.length, safety: 0, oneTime: 0, avoided: 0 };
+  const t: SavingTotals = { hard: 0, soft: 0, inv: 0, total: 0, count: results.length, safety: 0, oneTime: 0, avoided: 0 };
   for (const r of results) {
     if (!r) continue;
     if (r.once !== undefined) t.oneTime += r.once;
     if (r.cls === 'hard') t.hard += r.year;
     if (r.cls === 'soft') t.soft += r.year;
     if (r.cls === 'avoid') { t.safety += 1; t.avoided += r.avoided ?? 0; }
+    t.inv += r.inv || 0;
   }
   t.total = t.hard + t.soft;
   return t;
@@ -721,7 +733,7 @@ export function firstYearText(annualSaving: number, implementationCost: number |
 }
 
 /** The working as plain text, as printed in the Benefits block of the Kaizen sheet. */
-export function savingsText(results: readonly (SavingResult | null)[], implementationCost = 0): string {
+export function savingsText(results: readonly (SavingResult | null)[]): string {
   const rows = results.filter((r): r is SavingResult => r !== null);
   if (!rows.length) return '';
   const out: string[] = [];
@@ -730,6 +742,7 @@ export function savingsText(results: readonly (SavingResult | null)[], implement
     for (const w of r.working) out.push('   ' + w);
   });
   const t = savingTotals(rows);
+  const implementationCost = t.inv;
   if (t.total > 0 || implementationCost > 0) {
     let s = 'Total annual saving = ' + rs(t.total);
     if (t.hard && t.soft) s += ' (hard ' + rs(t.hard) + ' + soft ' + rs(t.soft) + ')';
@@ -745,20 +758,19 @@ export function savingsText(results: readonly (SavingResult | null)[], implement
 /**
  * What the calculator hands the sheet: its lines, the working, and the rupee boxes it fills.
  * `annualSaving` is hard + soft per year (a negative total is 0: the box takes ₹0 up), the
- * saving from the second year on. `implementationCost` is the one cost to implement typed
- * above "Use" (blank is 0), and `firstYearSaving` is the annual saving less it. Null when no
- * line calculates, or when a figure is no rupee amount the sheet can hold (a 0 shift or wage
+ * saving from the second year on. `implementationCost` is the sum of the costs typed in each
+ * saving (blank is 0), and `firstYearSaving` is the annual saving less it. Null when no line
+ * calculates, or when a figure is no rupee amount the sheet can hold (a 0 shift or wage
  * divides by zero).
  */
 export function savingSummary(
   lines: readonly KaizenSavingLine[],
-  implementationCost: number = 0,
 ): { annualSaving: number; implementationCost: number; firstYearSaving: number; working: string } | null {
   const results = lines.map(calcSavingLine);
   if (!results.some(Boolean)) return null;
   const t = savingTotals(results);
   const round = (x: number) => Math.round(Math.max(0, x) * 100) / 100;
-  const annualSaving = round(t.total), cost = round(Number.isFinite(implementationCost) ? implementationCost : 0);
+  const annualSaving = round(t.total), cost = round(t.inv);
   if (!rupeesSchema.safeParse(annualSaving).success || !rupeesSchema.safeParse(cost).success) return null;
-  return { annualSaving, implementationCost: cost, firstYearSaving: firstYearSaving(annualSaving, cost), working: savingsText(results, cost) };
+  return { annualSaving, implementationCost: cost, firstYearSaving: firstYearSaving(annualSaving, cost), working: savingsText(results) };
 }

@@ -29,8 +29,8 @@ export interface SavingCalcResult {
  * same domain arithmetic (`packages/domain` kaizen-savings). "Use this saving" hands the
  * form the annual saving, the cost to implement and the working to keep with the Kaizen.
  *
- * The cost to implement is one figure for the whole Kaizen, typed just above "Use this
- * saving" (owner, 2026-11-30): it comes off the first year's saving only, as it is paid once.
+ * The cost to implement is typed in each saving, below its inputs and above its working
+ * (owner, 2026-11-30), optional; it comes off the first year's saving only, as it is paid once.
  */
 export function SavingCalculator({
   initial,
@@ -38,13 +38,15 @@ export function SavingCalculator({
   onUse,
 }: {
   initial: readonly KaizenSavingLine[] | null;
-  /** The Kaizen's cost to implement as saved, so a reopened calculator shows it. */
+  /**
+   * The Kaizen's cost to implement as saved. A calculation kept while the cost was one box for
+   * the whole Kaizen holds it in no saving: it opens on the first one, so it is not lost.
+   */
   initialCost: number | null;
   onUse: (result: SavingCalcResult) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [costText, setCostText] = useState(() => (initialCost ? String(initialCost) : ''));
-  const [lines, setLines] = useState<KaizenSavingLine[]>(() => (initial ? [...initial] : []));
+  const [lines, setLines] = useState<KaizenSavingLine[]>(() => withCost(initial ?? [], initialCost));
   const box = useRef<HTMLDivElement>(null);
   /**
    * A saving was just added from the picker: where the page was scrolled to, so it stays
@@ -77,9 +79,7 @@ export function SavingCalculator({
     );
   }
 
-  const cost = costText.trim() === '' ? 0 : Number(costText);
-  const costBad = !Number.isFinite(cost) || cost < 0;
-  const summary = costBad ? null : savingSummary(lines, cost);
+  const summary = savingSummary(lines);
   const setValue = (index: number, values: KaizenSavingLine['values']) =>
     setLines((all) => all.map((line, i) => (i === index ? { ...line, values: { ...line.values, ...values } } : line)));
 
@@ -117,15 +117,6 @@ export function SavingCalculator({
               </option>
             ))}
           </Select>
-        </Field>
-      ) : null}
-      {lines.length ? (
-        <Field
-          label="Cost of implementation, ₹ (one-time)"
-          hint="What the company spent once to put the Kaizen in. Leave blank if it cost nothing."
-          {...(costBad ? { error: 'Enter the cost in rupees, 0 or more.' } : {})}
-        >
-          <Input inputMode="decimal" maxLength={16} value={costText} onChange={(event) => setCostText(event.target.value)} />
         </Field>
       ) : null}
       {summary ? (
@@ -168,6 +159,13 @@ export function SavingCalculator({
       </div>
     </div>
   );
+}
+
+/** A cost kept for the whole Kaizen, put on its first saving when no saving holds one. */
+function withCost(lines: readonly KaizenSavingLine[], cost: number | null): KaizenSavingLine[] {
+  const held = lines.some((line) => Number(line.values.inv) > 0);
+  if (held || !cost || !lines[0]) return [...lines];
+  return [{ ...lines[0], values: { ...lines[0].values, inv: cost } }, ...lines.slice(1)];
 }
 
 /** The nearest box that scrolls `node`: a panel with its own scroll, else the page. */
