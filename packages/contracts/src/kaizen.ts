@@ -29,8 +29,8 @@ export const kaizenStatusSchema = z.enum(KAIZEN_STATUSES);
 export type KaizenStatus = z.infer<typeof kaizenStatusSchema>;
 
 /**
- * R-94: how many times the author may take a SUBMITTED Kaizen back to edit it before the
- * Coordinator reviews it (`POST /kaizens/{id}/reopen`). Migration 0071 holds the same cap.
+ * R-94: how many times the author may take a SUBMITTED or APPROVED Kaizen back to edit it
+ * (`POST /kaizens/{id}/reopen`), in all. Migration 0071's CHECK holds the same cap.
  */
 export const KAIZEN_MAX_REOPENS = 2;
 
@@ -245,7 +245,7 @@ export const kaizenSchema = z.object({
   status: kaizenStatusSchema,
   /** First submission. A resubmission after SENT_BACK does not move it. */
   submittedAt: isoDateTimeSchema.nullable(),
-  /** Times the author took it back from SUBMITTED to edit it (R-94), 0 to `KAIZEN_MAX_REOPENS`. */
+  /** Times the author took it back to edit it after submitting (R-94), 0 to `KAIZEN_MAX_REOPENS`. */
   reopenCount: z.number().int().min(0),
   /** When the Coordinator approved it; null unless APPROVED. Sustain checks count from it. */
   approvedAt: isoDateTimeSchema.nullable(),

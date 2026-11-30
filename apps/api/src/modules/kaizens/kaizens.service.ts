@@ -436,9 +436,10 @@ export class KaizensService {
   }
 
   /**
-   * `POST /kaizens/{id}/reopen` (R-94): the author takes a SUBMITTED Kaizen back to DRAFT to
-   * fix it before the Coordinator reviews it, at most `KAIZEN_MAX_REOPENS` times. They then
-   * submit it again, as any draft; its first submission date stays. Online only.
+   * `POST /kaizens/{id}/reopen` (R-94): the author takes a SUBMITTED or APPROVED Kaizen back
+   * to DRAFT to fix it, at most `KAIZEN_MAX_REOPENS` times in all. They then submit it again,
+   * as any draft, and the Coordinator reviews it again; its first submission date stays, and
+   * its earlier approval stays in its review history. Online only.
    */
   async reopen(scope: ScopeContext, kaizenId: string): Promise<KaizenDetail> {
     const write = scopeFor(scope, 'kaizen:create');
@@ -448,10 +449,10 @@ export class KaizensService {
       if (!current || current.authorUserId !== scope.actor.userId) {
         throw AppError.notFound('No such Kaizen');
       }
-      if (current.discardedAt || current.status !== 'SUBMITTED') {
+      if (current.discardedAt || (current.status !== 'SUBMITTED' && current.status !== 'APPROVED')) {
         throw AppError.conflict(
           'INVALID_STATE_TRANSITION',
-          `Kaizen ${current.kaizenNo} is ${current.status}: only a Kaizen awaiting review can be taken back to edit`,
+          `Kaizen ${current.kaizenNo} is ${current.status}: only one awaiting review or approved can be taken back to edit`,
         );
       }
       if (current.reopenCount >= KAIZEN_MAX_REOPENS) {
@@ -460,7 +461,7 @@ export class KaizensService {
           `Kaizen ${current.kaizenNo} has been edited after submitting ${KAIZEN_MAX_REOPENS} times already`,
         );
       }
-      this.transition(scope, 'SUBMITTED', 'DRAFT', []);
+      this.transition(scope, current.status, 'DRAFT', []);
       if (!(await this.repository.reopen(tx, kaizenId, KAIZEN_MAX_REOPENS))) throw this.notEditable(current);
       await insertAuditLog(
         tx,
@@ -469,7 +470,7 @@ export class KaizensService {
           resourceType: 'kaizen',
           resourceId: kaizenId,
           unitId: current.unitId,
-          before: { status: 'SUBMITTED', reopenCount: current.reopenCount },
+          before: { status: current.status, reopenCount: current.reopenCount },
           after: { status: 'DRAFT', reopenCount: current.reopenCount + 1 },
         }),
       );
@@ -536,7 +537,7 @@ export class KaizensService {
       const reviews =await this.repository.reviewsFor(review, [kaizenId], tx);
       const checks = await this.repository.sustainChecksFor(review, [kaizenId], tx);
       const next = nextSustainCheck(
-        approvedAtOf(reviews),
+        approvedAtOf(reviews, current.status),
         checks.map((check) => check.dayMark),
         new Date(),
       );
@@ -782,7 +783,10 @@ export class KaizensService {
       rows.map(async (row) => {
         const mine = photos.filter((photo) => photo.kaizenId === row.id);
         const sustainChecks = checks.filter((check) => check.kaizenId === row.id);
-        const approvedAt = approvedAtOf(reviews.filter((review) => review.kaizenId === row.id));
+        const approvedAt = approvedAtOf(
+          reviews.filter((review) => review.kaizenId === row.id),
+          row.status,
+        );
         return {
           ...toKaizen(
             row,
@@ -894,9 +898,17 @@ function canonical(value: unknown): string {
   );
 }
 
-/** The APPROVED review's time; null unless approved. */
-function approvedAtOf(reviews: readonly KaizenReviewRow[]): string | null {
-  return reviews.find((review) => review.decision === 'APPROVED')?.createdAt.toISOString() ?? null;
+/**
+ * The latest APPROVED review's time; null unless approved now. R-94: an approved Kaizen the
+ * author reopened is approved again later, and its sustain checks count from that approval.
+ */
+function approvedAtOf(reviews: readonly KaizenReviewRow[], status: string): string | null {
+  if (status !== 'APPROVED') return null;
+  let latest: Date | null = null;
+  for (const review of reviews) {
+    if (review.decision === 'APPROVED' && (!latest || review.createdAt > latest)) latest = review.createdAt;
+  }
+  return latest?.toISOString() ?? null;
 }
 
 function toSustainCheck(row: KaizenSustainCheckRow): KaizenSustainCheck {

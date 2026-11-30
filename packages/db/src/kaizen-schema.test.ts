@@ -292,7 +292,7 @@ describe('the state machine', () => {
     ).rejects.toThrow(/does not change again/);
   });
 
-  describe('the author reopens it before review (R-94)', () => {
+  describe('the author reopens it after submitting (R-94)', () => {
     const reopen = (author = IDS.zoneLeaderA, role = 'ZONE_LEADER') =>
       asActor(app, author, role, () =>
         app.query(`UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1 WHERE id = $1`, [K.kaizen1]),
@@ -334,17 +334,40 @@ describe('the state machine', () => {
       ).rejects.toThrow(/reopen count moves only/);
     });
 
-    it('is not open once reviewed, nor to anyone but the author', async () => {
+    it('reopens an approved one, frozen otherwise, and it is reviewed again (0072)', async () => {
+      await submit(K.kaizen1);
+      await review(K.kaizen1, 'APPROVED', null);
+      await expect(
+        asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+          app.query(`UPDATE kaizen SET machine = 'X' WHERE id = $1`, [K.kaizen1]),
+        ),
+      ).rejects.toThrow(/does not change again/);
+      await expect(
+        asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+          app.query(
+            `UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1, machine = 'X' WHERE id = $1`,
+            [K.kaizen1],
+          ),
+        ),
+      ).rejects.toThrow(/approved: the sheet cannot be edited/);
+      await reopen();
+      expect(await state()).toMatchObject({ status: 'DRAFT', reopen_count: 1 });
+      await submit(K.kaizen1);
+      await review(K.kaizen1, 'APPROVED', null);
+      expect((await state()).status).toBe('APPROVED');
+    });
+
+    it('is not open once rejected, nor to anyone but the author', async () => {
       await submit(K.kaizen1);
       // Another leader's UPDATE does not reach the row at all.
       expect((await reopen(K.leaderTwo)).rowCount).toBe(0);
-      await review(K.kaizen1, 'APPROVED', null);
-      // Reviewed, the author's policy no longer reaches it; the owner's statement meets the trigger.
+      await review(K.kaizen1, 'REJECTED', 'Not a Kaizen');
+      // Rejected, the author's policy no longer reaches it; the owner's statement meets the trigger.
       expect((await reopen()).rowCount).toBe(0);
       await expect(
         owner.query(`UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1 WHERE id = $1`, [K.kaizen1]),
       ).rejects.toThrow(/does not change again/);
-      expect(await state()).toMatchObject({ status: 'APPROVED', reopen_count: 0 });
+      expect(await state()).toMatchObject({ status: 'REJECTED', reopen_count: 0 });
     });
   });
 

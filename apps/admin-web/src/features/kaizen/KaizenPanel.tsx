@@ -132,7 +132,7 @@ function PhotoBox({ label, photo }: { label: string; photo: KaizenPhoto | null }
 
 /**
  * The author's way back into the form: a draft carried on, a Kaizen sent back fixed, or one
- * still awaiting review taken back to edit (R-94, at most twice).
+ * awaiting review or approved taken back to edit (R-94, at most twice; reviewed again).
  */
 function AuthorActions({ kaizen }: { kaizen: KaizenDetail }) {
   const { can, user } = useSession();
@@ -148,13 +148,11 @@ function AuthorActions({ kaizen }: { kaizen: KaizenDetail }) {
     },
   });
   if (!can('kaizen', 'create') || kaizen.authorUserId !== user?.id) return null;
-  if (kaizen.status === 'SUBMITTED') {
+  if (kaizen.status === 'SUBMITTED' || kaizen.status === 'APPROVED') {
     const left = KAIZEN_MAX_REOPENS - kaizen.reopenCount;
     if (left <= 0) {
       return (
-        <p className="text-sm text-ink-2">
-          Edited twice after submitting. Ask your Coordinator to send it back if it needs more changes.
-        </p>
+        <p className="text-sm text-ink-2">Edited twice after submitting, so it cannot be edited again.</p>
       );
     }
     return (
@@ -162,7 +160,11 @@ function AuthorActions({ kaizen }: { kaizen: KaizenDetail }) {
         <Button variant="secondary" disabled={reopen.isPending} onClick={() => reopen.mutate()}>
           {reopen.isPending ? 'Opening…' : `Edit Kaizen (${left} ${left === 1 ? 'edit' : 'edits'} left)`}
         </Button>
-        <p className="text-sm text-ink-2">Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.</p>
+        <p className="text-sm text-ink-2">
+          {kaizen.status === 'APPROVED'
+            ? 'Found a mistake? Edit it and submit again. It is approved already: after you resubmit, it goes back to your Coordinator to approve again.'
+            : 'Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.'}
+        </p>
         {reopen.error ? <ErrorNotice error={reopen.error} /> : null}
       </div>
     );

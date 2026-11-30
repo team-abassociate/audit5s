@@ -47,9 +47,12 @@ export type KaizenReviewRow = typeof kaizenReviews.$inferSelect;
 export type KaizenPhotoRow = typeof kaizenPhotos.$inferSelect;
 export type KaizenSustainCheckRow = typeof kaizenSustainChecks.$inferSelect;
 
-/** When it was approved: the APPROVED review's time (there is at most one: APPROVED is final). */
-const approvedAtSql = sql<Date | string | null>`(SELECT max(r.created_at) FROM kaizen_review r
-  WHERE r.kaizen_id = ${kaizens.id} AND r.decision = 'APPROVED')`;
+/**
+ * When it was approved: the latest APPROVED review's time, and only while it is APPROVED. R-94:
+ * the author may reopen an approved Kaizen, which is then approved again (or not).
+ */
+const approvedAtSql = sql<Date | string | null>`(CASE WHEN ${kaizens.status} = 'APPROVED' THEN
+  (SELECT max(r.created_at) FROM kaizen_review r WHERE r.kaizen_id = ${kaizens.id} AND r.decision = 'APPROVED') END)`;
 /** The latest sustain mark recorded, 0 for none (R-69). */
 const lastMarkSql = sql`(SELECT coalesce(max(c.day_mark), 0) FROM kaizen_sustain_check c
   WHERE c.kaizen_id = ${kaizens.id})`;
@@ -345,14 +348,17 @@ export class KaizensRepository extends BaseRepository {
   }
 
   /**
-   * R-94: the author takes a SUBMITTED Kaizen back to DRAFT, counting the reopen. False ⇒ it
-   * was reviewed, or out of reopens, by the time the lock came. 0071's trigger holds the same.
+   * R-94: the author takes a SUBMITTED or APPROVED Kaizen back to DRAFT, counting the reopen.
+   * False ⇒ it moved, or ran out of reopens, by the time the lock came. 0072's trigger holds
+   * the same.
    */
   async reopen(tx: Transaction, kaizenId: string, maxReopens: number): Promise<boolean> {
     const updated = await tx
       .update(kaizens)
       .set({ status: 'DRAFT', reopenCount: sql`${kaizens.reopenCount} + 1` })
-      .where(and(eq(kaizens.id, kaizenId), eq(kaizens.status, 'SUBMITTED'), lt(kaizens.reopenCount, maxReopens)))
+      .where(
+        and(eq(kaizens.id, kaizenId), inArray(kaizens.status, ['SUBMITTED', 'APPROVED']), lt(kaizens.reopenCount, maxReopens)),
+      )
       .returning({ id: kaizens.id });
     return updated.length > 0;
   }

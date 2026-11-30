@@ -1058,7 +1058,32 @@ describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-
     expect(rows[0].n).toBe(2);
   });
 
-  it('only the author, and only while it awaits review', async () => {
+  it('an approved one too: back to DRAFT, then reviewed and approved again, within the same two', async () => {
+    const leader = world.actors.ZONE_LEADER;
+    const kaizen = await submitted(leader);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    const approvedAt = async () =>
+      ((await world.request('GET', `${base}/${kaizen.id}`, { token: as(leader) })).body as KaizenDetail).approvedAt;
+    const firstApproval = await approvedAt();
+    expect(firstApproval).not.toBeNull();
+
+    const reopened = await reopen(leader, kaizen.id);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body as KaizenDetail).toMatchObject({ status: 'DRAFT', reopenCount: 1, approvedAt: null });
+    // its first approval stays in its history
+    expect((reopened.body as KaizenDetail).reviews.map((r) => r.decision)).toEqual(['APPROVED']);
+
+    expect((await submit(leader, kaizen.id)).status).toBe(200);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    // sustain checks count from the latest approval, not the first
+    const secondApproval = await approvedAt();
+    expect(secondApproval! > firstApproval!).toBe(true);
+    expect((await reopen(leader, kaizen.id)).status).toBe(200);
+    expect((await submit(leader, kaizen.id)).status).toBe(200);
+    expect((await reopen(leader, kaizen.id)).status).toBe(409); // two in all
+  });
+
+  it('only the author, and not once rejected', async () => {
     const kaizen = await submitted(world.actors.ZONE_LEADER);
     expect((await reopen(otherLeader, kaizen.id)).status).toBe(404);
     expect((await reopen(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
@@ -1067,7 +1092,9 @@ describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-
     const still = await draft(world.actors.ZONE_LEADER);
     expect((await reopen(world.actors.ZONE_LEADER, still.id)).status).toBe(409);
 
-    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    expect(
+      (await review(world.actors.COORDINATOR, kaizen.id, { decision: 'REJECTED', comment: 'Not a Kaizen' })).status,
+    ).toBe(200);
     expect((await reopen(world.actors.ZONE_LEADER, kaizen.id)).status).toBe(409);
   });
 });

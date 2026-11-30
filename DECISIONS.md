@@ -3308,22 +3308,25 @@ line's working. Now:
   `implementation_cost` the cost. The first year is worked out from the two (`firstYearSaving` in
   `packages/domain`), so nothing in the database or the contract changes.
 
-## R-94 — The author may take a submitted Kaizen back to edit it, twice
+## R-94 — The author may take a submitted or approved Kaizen back to edit it, twice
 
 **Settled 2026-11-30; owner.** An operator who downloads the Kaizen Sheet PDF after submitting
 and spots a mistake should not have to wait for the Coordinator to send it back, nor fill a new
 Kaizen. So:
 
 - **"Edit Kaizen (2 edits left)"** on the phone and the web, for the author of a Kaizen that
-  still **awaits review** (SUBMITTED). It takes the Kaizen back to DRAFT (`POST
+  **awaits review (SUBMITTED) or is APPROVED**. It takes the Kaizen back to DRAFT (`POST
   /kaizens/{id}/reopen`, online only); they edit it and submit again as usual.
-- **At most twice** (`KAIZEN_MAX_REOPENS`). After that it waits for the Coordinator, who can
-  still send it back. The server, the database trigger and a CHECK on `reopen_count` (0071)
-  all hold the cap; each reopen is written to `audit_log` as `kaizen.reopened`.
-- **Not once reviewed.** An approved or rejected Kaizen does not change (R-48), and a sent-back
-  one is already editable.
+- **An approved one is reviewed again.** Its earlier approval stays in its review history, but
+  it no longer counts as approved until the Coordinator approves it again; its approval date,
+  and so its 30/60/90-day checks, then count from the new approval (checks already recorded
+  stay). A Coordinator's own is approved again on resubmitting, as on the first submit (R-88).
+- **At most twice in all** (`KAIZEN_MAX_REOPENS`). The server, the database trigger and a CHECK
+  on `reopen_count` (0071) all hold the cap; each reopen is written to `audit_log` as
+  `kaizen.reopened`.
+- **Not once rejected**: REJECTED stays final. A sent-back one is already editable.
 - **Filed is filed.** A reopened Kaizen keeps its number and first submission date, drops out
-  of the Coordinator's queue until resubmitted (its resubmission says so), and cannot be
-  deleted as a draft can.
-- The author's UPDATE policy now reaches their SUBMITTED row; the trigger is what keeps the
-  sheet frozen there, allowing only the move to DRAFT with the count up by one.
+  of the Coordinator's queue and the approved counts until resubmitted (its resubmission says
+  so), and cannot be deleted as a draft can.
+- The author's UPDATE policy reaches their SUBMITTED and APPROVED rows (0071, 0072); the trigger
+  is what keeps the sheet frozen there, allowing only the move to DRAFT with the count up by one.
