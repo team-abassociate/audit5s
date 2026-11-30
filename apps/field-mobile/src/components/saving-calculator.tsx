@@ -46,8 +46,8 @@ interface LineItem {
  * 2026-11-29). Each line folds to its header; a table lists every saving, under "Use" while
  * the calculator is open and under the list once it is closed.
  *
- * The cost to implement is one figure for the whole Kaizen, typed just above "Use" (owner,
- * 2026-11-30): it comes off the first year's saving only, as it is paid once.
+ * The cost to implement is typed in each saving, below its inputs and above its working
+ * (owner, 2026-11-30), optional; it comes off the first year's saving only, as it is paid once.
  */
 export function SavingCalculator({
   initial,
@@ -58,7 +58,10 @@ export function SavingCalculator({
   onFold,
 }: {
   initial: readonly KaizenSavingLine[] | null;
-  /** The Kaizen's cost to implement as saved, so a reopened calculator shows it. */
+  /**
+   * The Kaizen's cost to implement as saved. A calculation kept while the cost was one box for
+   * the whole Kaizen holds it in no saving: it opens on the first one, so it is not lost.
+   */
   initialCost: number | null;
   t: KaizenStrings['calc'];
   onUse: (result: SavingCalcResult) => void;
@@ -81,12 +84,9 @@ export function SavingCalculator({
     if (!wasOpen.current && open) land(box.current, true);
     wasOpen.current = open;
   }, [open]);
-  const [items, setItems] = useState<LineItem[]>(() => (initial ?? []).map((line) => item(line, false)));
-  const [costText, setCostText] = useState(() => (initialCost ? String(initialCost) : ''));
-  const cost = costText.trim() === '' ? 0 : Number(costText);
-  const costBad = !Number.isFinite(cost) || cost < 0;
+  const [items, setItems] = useState<LineItem[]>(() => withCost(initial ?? [], initialCost).map((line) => item(line, false)));
   const lines = items.map((i) => i.line);
-  const summary = costBad ? null : savingSummary(lines, cost);
+  const summary = savingSummary(lines);
   const names = lineNames(lines);
 
   /** Closed, a removal is kept at once (the list is what the Kaizen holds); open, it waits for "Use". */
@@ -95,7 +95,7 @@ export function SavingCalculator({
     setItems(rest);
     if (open) return;
     const restLines = rest.map((i) => i.line);
-    const kept = savingSummary(restLines, costBad ? 0 : cost);
+    const kept = savingSummary(restLines);
     if (kept) {
       onUse({
         annualSaving: kept.annualSaving,
@@ -172,18 +172,6 @@ export function SavingCalculator({
           onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
         />
       ) : null}
-      {items.length ? (
-        <Field
-          label={t.cost}
-          value={costText}
-          keyboardType="decimal-pad"
-          maxLength={16}
-          hint={t.costHint}
-          {...(costBad ? { error: t.costBad } : {})}
-          onChangeText={setCostText}
-          testID="kaizen-calc-cost"
-        />
-      ) : null}
       {summary ? (
         <View style={styles.totals}>
           <View style={styles.total}>
@@ -220,6 +208,13 @@ export function SavingCalculator({
       <Button variant="secondary" title={t.close} onPress={() => setOpen(false)} />
     </View>
   );
+}
+
+/** A cost kept for the whole Kaizen, put on its first saving when no saving holds one. */
+function withCost(lines: readonly KaizenSavingLine[], cost: number | null): KaizenSavingLine[] {
+  const held = lines.some((line) => Number(line.values.inv) > 0);
+  if (held || !cost || !lines[0]) return [...lines];
+  return [{ ...lines[0], values: { ...lines[0].values, inv: cost } }, ...lines.slice(1)];
 }
 
 /** Each line's name; a type added twice is numbered (Motion, Motion 2), so the list and table tell them apart. */

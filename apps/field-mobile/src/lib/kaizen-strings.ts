@@ -209,8 +209,6 @@ export interface KaizenStrings {
     tableAnnual: string;
     tableCost: string;
     tableTotal: string;
-    costHint: string;
-    costBad: string;
     firstYear: string;
     firstYearHint: string;
     laterYears: string;
@@ -495,8 +493,6 @@ const EN: KaizenStrings = {
     tableAnnual: 'Annual Saving',
     tableCost: 'Cost of implementation',
     tableTotal: 'Total annual saving',
-    costHint: 'What the company spent once to put the Kaizen in. Leave blank if it cost nothing.',
-    costBad: 'Enter the cost in rupees, 0 or more.',
     firstYear: 'Saving in the first year',
     firstYearHint: 'Annual saving − cost of implementation',
     laterYears: 'Saving from the second year on',
@@ -776,8 +772,6 @@ const HI: KaizenStrings = {
     tableAnnual: 'वार्षिक बचत',
     tableCost: 'लागू करने की लागत',
     tableTotal: 'कुल वार्षिक बचत',
-    costHint: 'काइज़ेन लागू करने में कंपनी ने एक बार जो खर्च किया। कोई खर्च नहीं हुआ तो खाली छोड़ें।',
-    costBad: 'लागत रुपये में लिखें, 0 या उससे ज़्यादा।',
     firstYear: 'पहले साल की बचत',
     firstYearHint: 'वार्षिक बचत − लागू करने की लागत',
     laterYears: 'दूसरे साल से बचत',
@@ -1057,8 +1051,6 @@ const MR: KaizenStrings = {
     tableAnnual: 'वार्षिक बचत',
     tableCost: 'अंमलबजावणीचा खर्च',
     tableTotal: 'एकूण वार्षिक बचत',
-    costHint: 'काइझेन लागू करण्यासाठी कंपनीने एकदा केलेला खर्च. खर्च नसेल तर रिकामे ठेवा.',
-    costBad: 'खर्च रुपयांत लिहा, 0 किंवा जास्त.',
     firstYear: 'पहिल्या वर्षाची बचत',
     firstYearHint: 'वार्षिक बचत − अंमलबजावणीचा खर्च',
     laterYears: 'दुसऱ्या वर्षापासून बचत',
