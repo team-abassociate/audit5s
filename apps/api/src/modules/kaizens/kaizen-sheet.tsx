@@ -9,7 +9,7 @@ import {
   type KaizenStatus,
   type KaizenWaste,
 } from '@audit5s/contracts';
-import { formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { sanitizeFileName } from '../reports/report-file-name';
 import { REPORT_LOGO } from '../reports/templates/logo';
 
@@ -233,6 +233,24 @@ function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenS
                 note={costNote(kaizen.implementationCost)}
               />
             </div>
+            {kaizen.annualSaving !== null ? (
+              // The cost to implement is paid once (owner, 2026-11-30): it comes off the first year only.
+              <div className="kz-years">
+                <div>
+                  <span className="kz-label">Saving in the first year</span>
+                  <b>{formatRupees(firstYearSaving(kaizen.annualSaving, kaizen.implementationCost))}</b>
+                  <i>
+                    = annual saving {formatRupees(kaizen.annualSaving)} − cost of implementation{' '}
+                    {formatRupees(kaizen.implementationCost ?? 0)}
+                  </i>
+                </div>
+                <div>
+                  <span className="kz-label">Saving from the second year on</span>
+                  <b>{formatRupees(kaizen.annualSaving)} a year</b>
+                  <i>= annual saving; the cost of implementation is a one-time cost</i>
+                </div>
+              </div>
+            ) : null}
             <div className="kz-summary"><Text value={kaizen.benefits} /></div>
             {kaizen.savingCalc ? (
               <div className="kz-working">

@@ -13,7 +13,7 @@ import {
   type Unit,
   type Zone,
 } from '@audit5s/contracts';
-import { kaizenPlace, missingKaizenFields, uuidv7, zoneDisplayLabel } from '@audit5s/domain';
+import { firstYearSaving, formatRupees, kaizenPlace, missingKaizenFields, uuidv7, zoneDisplayLabel } from '@audit5s/domain';
 import { useDocumentTitle } from '@/components/AppShell';
 import { Button, Card, CardHeader, ConfirmDialog, DateInput, EmptyState, ErrorNotice, Field, Input, Select, Slip, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -437,6 +437,7 @@ function Form({ initial }: { initial?: KaizenDetail }) {
         {text('benefits')}
         <SavingCalculator
           initial={sheet.savingCalc?.lines ?? null}
+          initialCost={sheet.implementationCost}
           onUse={({ annualSaving, implementationCost, savingCalc }) => {
             set('annualSaving', annualSaving);
             set('implementationCost', implementationCost);
@@ -447,6 +448,21 @@ function Form({ initial }: { initial?: KaizenDetail }) {
           {rupees('annualSaving')}
           {rupees('implementationCost')}
         </div>
+        {sheet.annualSaving !== null ? (
+          // The cost is paid once (owner, 2026-11-30): it comes off the first year only.
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="gb-label">Saving in the first year</dt>
+              <dd className="gb-data font-semibold text-ink">{formatRupees(firstYearSaving(sheet.annualSaving, sheet.implementationCost))}</dd>
+              <dd className="text-xs text-ink-2">Annual saving − cost of implementation</dd>
+            </div>
+            <div>
+              <dt className="gb-label">Saving from the second year on</dt>
+              <dd className="gb-data font-semibold text-ink">{formatRupees(sheet.annualSaving)}</dd>
+              <dd className="text-xs text-ink-2">The annual saving: the cost is paid only once</dd>
+            </div>
+          </dl>
+        ) : null}
         {sheet.savingCalc ? (
           <Field label="How the saving was worked out">
             <pre className="whitespace-pre-wrap text-sm text-ink-2">{sheet.savingCalc.working}</pre>

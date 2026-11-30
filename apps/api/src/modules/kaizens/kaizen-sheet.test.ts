@@ -69,4 +69,13 @@ describe('Kaizen sheet', () => {
     expect(renderKaizenSheetHtml({ ...kaizen, savingCalc: { lines, working } }, { before: null, after: null })).toContain('Rs 4,20,000');
     expect(renderKaizenSheetHtml({ ...kaizen, savingCalc: null }, { before: null, after: null })).not.toContain('How the saving was worked out');
   });
+
+  it('says the first year saves the annual saving less the cost, and later years the annual saving', () => {
+    const html = renderKaizenSheetHtml(kaizen, { before: null, after: null });
+    expect(html).toContain('Saving in the first year');
+    expect(html).toContain('₹3,85,000'); // ₹4,20,000 − ₹35,000
+    expect(html).toContain('Saving from the second year on');
+    expect(html).toContain('₹4,20,000 a year');
+    expect(renderKaizenSheetHtml({ ...kaizen, annualSaving: null }, { before: null, after: null })).not.toContain('Saving in the first year');
+  });
 });

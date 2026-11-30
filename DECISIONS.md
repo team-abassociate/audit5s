@@ -3290,3 +3290,20 @@ hand-over, not concurrent editing (STACK.md §8), so the outbox design is unchan
   applied or lost. Both dialogs say so.
 - **Unchanged:** a Super Admin's `release-device` for someone else's audit, the paused-lock
   grace sweep, and revoking a device leaving its audits' locks alone.
+
+## R-93 — The cost to implement comes off the first year's saving only
+
+**Settled 2026-11-30; owner.** The savings calculator took a "one-time investment" inside each
+saving line, so it sat below that line's inputs and the first-year figure was buried in each
+line's working. Now:
+
+- **One cost for the Kaizen, above "Use this saving".** The calculator has one "Cost of
+  implementation" box, typed once (blank is ₹0). It fills the sheet's cost to implement. Older
+  lines that still hold their own `inv` are read without it; the Kaizen's stored cost is what the
+  box opens with.
+- **First year = annual saving − cost of implementation; second year on = the annual saving.**
+  The calculator, its working, the web and phone forms, the Kaizen view and the A3 sheet all say
+  so in those words. The cost is a one-time cost. The first year can be negative.
+- **Stored as before.** `annual_saving` stays the yearly saving (second year on) and
+  `implementation_cost` the cost. The first year is worked out from the two (`firstYearSaving` in
+  `packages/domain`), so nothing in the database or the contract changes.

@@ -3,7 +3,7 @@ import { Check, Download, Undo2, X } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { KaizenDetail, KaizenExport, KaizenPhoto, KaizenReviewDecision } from '@audit5s/contracts';
-import { formatDate, formatDateTime, formatRupees, kaizenPlace } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatDateTime, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { Button, ErrorNotice, Field, SidePanel, Spinner, StatusChip } from '@/components/ui';
 import { KAIZEN_TONE } from '@/components/Status';
 import { api } from '@/lib/api';
@@ -59,6 +59,13 @@ function KaizenSheet({ kaizen }: { kaizen: KaizenDetail }) {
     ['Benefits / results', kaizen.benefits],
     ['Annual saving', kaizen.annualSaving === null ? null : formatRupees(kaizen.annualSaving)],
     ['Cost to implement', kaizen.implementationCost === null ? null : formatRupees(kaizen.implementationCost)],
+    [
+      'Saving in the first year',
+      kaizen.annualSaving === null
+        ? null
+        : `${formatRupees(firstYearSaving(kaizen.annualSaving, kaizen.implementationCost))} (annual saving − cost of implementation)`,
+    ],
+    ['Saving from the second year on', kaizen.annualSaving === null ? null : `${formatRupees(kaizen.annualSaving)} a year (the cost is paid once)`],
     ['How the saving was worked out', kaizen.savingCalc?.working ?? null],
     ['Idea given by', kaizen.ideaBy],
     ['Implemented by', kaizen.implementedBy],

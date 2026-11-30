@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingLine } from '@audit5s/contracts';
-import { calcSavingLine, missingSavingInputs, newSavingLine, savingSummary, savingTotals, savingsText, type SavingResult } from './kaizen-savings';
+import { calcSavingLine, firstYearSaving, missingSavingInputs, newSavingLine, savingSummary, savingTotals, savingsText, type SavingResult } from './kaizen-savings';
 
 // Ported from the Kaizen Sheet Maker's tests/calc.test.js: the formulas against the plants' own Kaizen sheets.
 type Values = Record<string, string | number>;
@@ -21,8 +21,9 @@ describe('kaizen savings calculator', () => {
     // Kaizen 03: 1 manpower released (full 9-hr shift), Rs 600/day, 26 days → Rs 1,87,200
     eq(year('manpower', { t: 9, tUnit: 'hr', ops: 1, wage: 600, shift: 9, days: 26 }), 187200);
     // PLC: 15 rejections × Rs 15,000 → Rs 27,00,000; payback 3.7 months on Rs 8,40,000
-    const plc = calc({ type: 'rejection', values: { before: 15, after: 0, cost: 15000, inv: 840000 } });
-    eq(Math.round(plc.year), 2700000); eq(plc.payback.toFixed(1), '3.7');
+    const plc = calc({ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } });
+    eq(Math.round(plc.year), 2700000);
+    ok(savingSummary([{ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } }], 840000)!.working.includes('= 3.7 months'));
     // Kaizen 07: scrap sold for Rs 10.5 lakh is one-time, never × 12
     const scrap = calc({ type: 'other', values: { desc: 'scrap sold', freq: 'once', monthly: 1050000, kind: 'hard' } });
     eq(scrap.once, 1050000); eq(scrap.year, 0);
@@ -50,8 +51,8 @@ describe('kaizen savings calculator', () => {
     eq(year('unitcost', { cb: 810, ca: 790, qty: 804, freq: 'year' }), 16080);
     // new lines get their unit defaults
     eq(newSavingLine('jobtime').values.jUnit, 'sec'); eq(newSavingLine('manpower').values.tUnit, 'hr');
-    // Vidyut PLC sheet: net first year = 27,00,000 − 8,40,000
-    ok(plc.working.some(w => w.includes('Rs 18,60,000')));
+    // Vidyut PLC sheet: net first year = 27,00,000 − 8,40,000, the cost typed once for the Kaizen
+    ok(savingSummary([{ type: 'rejection', values: { before: 15, after: 0, cost: 15000 } }], 840000)!.working.includes('= Rs 18,60,000'));
 
     // --- third round: the 8 wastes, environment, safety in rupees ---
     // rejection with only the selling price known: 75% of Rs 500 = Rs 375 lost per job; 10 jobs/month
@@ -113,20 +114,35 @@ describe('kaizen savings calculator', () => {
     expect(calc({ type: 'safety', values: { sev: 4, nb: 1, na: 0, wage: 15000, age: 30, loss: '', esi: 'no', ind: 1 } }).warn).toMatch(/loss of earning/);
   });
 
-  it('sums the sheet: hard + soft a year, investment, one-time and safety apart', () => {
+  it('sums the sheet: hard + soft a year, one cost to implement, one-time and safety apart', () => {
     const lines: KaizenSavingLine[] = [
+      // an older line's own 'inv' is not read: the cost is one figure for the Kaizen
       { type: 'manpower', values: { t: 2, tUnit: 'hr', ops: 2, wage: 800, shift: 12, days: 26, inv: 5000 } },
-      { type: 'rejection', values: { before: 15, after: 0, cost: 15000, inv: 840000 } },
+      { type: 'rejection', values: { before: 15, after: 0, cost: 15000 } },
       { type: 'other', values: { desc: 'scrap sold', freq: 'once', monthly: 1050000, kind: 'hard' } },
-      { type: 'safety', values: { sev: 5, nb: 0.5, na: 0, wage: 20000, age: 40, off: 0, med: 0, esi: 'no', ind: 1, inv: 2000 } },
+      { type: 'safety', values: { sev: 5, nb: 0.5, na: 0, wage: 20000, age: 40, off: 0, med: 0, esi: 'no', ind: 1 } },
     ];
-    const summary = savingSummary(lines)!;
+    const summary = savingSummary(lines, 847000)!;
     expect(summary.annualSaving).toBe(83200 + 2700000);
-    expect(summary.implementationCost).toBe(5000 + 840000 + 2000);
+    expect(summary.implementationCost).toBe(847000);
+    expect(summary.firstYearSaving).toBe(83200 + 2700000 - 847000);
+    expect(summary.working).toContain('Saving in the first year = annual saving Rs 27,83,200 − cost of implementation Rs 8,47,000 = Rs 19,36,200');
+    expect(summary.working).toContain('Saving from the second year on = Rs 27,83,200 per year (the cost of implementation is paid once)');
     expect(summary.working).toContain('Total annual saving = Rs 27,83,200 (hard Rs 27,00,000 + soft Rs 83,200)');
     expect(summary.working).toContain('One-time benefit = Rs 10,50,000');
     expect(summary.working).toContain('Safety cost avoided');
     expect(summary.working).toContain('wage capped');
+  });
+
+  it('takes the cost to implement off the first year only', () => {
+    const line: KaizenSavingLine = { type: 'manpower', values: { t: 2, tUnit: 'hr', ops: 2, wage: 800, shift: 12, days: 26 } };
+    const none = savingSummary([line])!;
+    expect(none.implementationCost).toBe(0);
+    expect(none.firstYearSaving).toBe(83200);
+    expect(none.working).toContain('cost of implementation Rs 0 = Rs 83,200');
+    expect(savingSummary([line], 100000)!.firstYearSaving).toBe(-16800); // costs more than a year saves
+    eq(firstYearSaving(83200, null), 83200);
+    eq(firstYearSaving(83200, 3200), 80000);
   });
 
   it('has nothing to say about an empty or unfinished calculation', () => {

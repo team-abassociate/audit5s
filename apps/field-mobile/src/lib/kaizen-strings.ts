@@ -209,6 +209,12 @@ export interface KaizenStrings {
     tableAnnual: string;
     tableCost: string;
     tableTotal: string;
+    costHint: string;
+    costBad: string;
+    firstYear: string;
+    firstYearHint: string;
+    laterYears: string;
+    laterYearsHint: string;
   };
   submittedNote: string;
 
@@ -481,14 +487,20 @@ const EN: KaizenStrings = {
     remove: 'Remove this saving',
     missing: 'Still to fill:',
     total: 'Total annual saving',
-    cost: 'Total cost to implement',
+    cost: 'Cost of implementation, ₹ (one-time)',
     use: 'Use this saving',
     close: 'Close',
     working: 'How the saving was worked out',
     tableKaizen: 'Kaizen',
     tableAnnual: 'Annual Saving',
     tableCost: 'Cost of implementation',
-    tableTotal: 'Total',
+    tableTotal: 'Total annual saving',
+    costHint: 'What the company spent once to put the Kaizen in. Leave blank if it cost nothing.',
+    costBad: 'Enter the cost in rupees, 0 or more.',
+    firstYear: 'Saving in the first year',
+    firstYearHint: 'Annual saving − cost of implementation',
+    laterYears: 'Saving from the second year on',
+    laterYearsHint: 'The annual saving: the cost is paid only once',
   },
   submittedNote: 'Submitted. It reaches your Coordinator when there is signal.',
 
@@ -756,14 +768,20 @@ const HI: KaizenStrings = {
     remove: 'यह बचत हटाएँ',
     missing: 'अभी भरना है:',
     total: 'कुल वार्षिक बचत',
-    cost: 'कुल लागू करने की लागत',
+    cost: 'लागू करने की लागत, ₹ (एक बार)',
     use: 'यह बचत लें',
     close: 'बंद करें',
     working: 'बचत की गणना कैसे हुई',
     tableKaizen: 'काइज़ेन',
     tableAnnual: 'वार्षिक बचत',
     tableCost: 'लागू करने की लागत',
-    tableTotal: 'कुल',
+    tableTotal: 'कुल वार्षिक बचत',
+    costHint: 'काइज़ेन लागू करने में कंपनी ने एक बार जो खर्च किया। कोई खर्च नहीं हुआ तो खाली छोड़ें।',
+    costBad: 'लागत रुपये में लिखें, 0 या उससे ज़्यादा।',
+    firstYear: 'पहले साल की बचत',
+    firstYearHint: 'वार्षिक बचत − लागू करने की लागत',
+    laterYears: 'दूसरे साल से बचत',
+    laterYearsHint: 'वार्षिक बचत: लागत सिर्फ़ एक बार लगती है',
   },
   submittedNote: 'जमा हो गया। सिग्नल मिलने पर यह आपके कोऑर्डिनेटर तक पहुँचेगा।',
 
@@ -1031,14 +1049,20 @@ const MR: KaizenStrings = {
     remove: 'ही बचत काढा',
     missing: 'अजून भरायचे:',
     total: 'एकूण वार्षिक बचत',
-    cost: 'एकूण अंमलबजावणीचा खर्च',
+    cost: 'अंमलबजावणीचा खर्च, ₹ (एकदाच)',
     use: 'ही बचत घ्या',
     close: 'बंद करा',
     working: 'बचतीची गणना कशी झाली',
     tableKaizen: 'काइझेन',
     tableAnnual: 'वार्षिक बचत',
     tableCost: 'अंमलबजावणीचा खर्च',
-    tableTotal: 'एकूण',
+    tableTotal: 'एकूण वार्षिक बचत',
+    costHint: 'काइझेन लागू करण्यासाठी कंपनीने एकदा केलेला खर्च. खर्च नसेल तर रिकामे ठेवा.',
+    costBad: 'खर्च रुपयांत लिहा, 0 किंवा जास्त.',
+    firstYear: 'पहिल्या वर्षाची बचत',
+    firstYearHint: 'वार्षिक बचत − अंमलबजावणीचा खर्च',
+    laterYears: 'दुसऱ्या वर्षापासून बचत',
+    laterYearsHint: 'वार्षिक बचत: खर्च फक्त एकदाच होतो',
   },
   submittedNote: 'सादर झाले. सिग्नल मिळाल्यावर ते तुमच्या कोऑर्डिनेटरकडे पोहोचेल.',
 

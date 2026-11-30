@@ -45,15 +45,21 @@ interface LineItem {
  * Above the button, a list of the savings added, each with a cross to remove it (owner,
  * 2026-11-29). Each line folds to its header; a table lists every saving, under "Use" while
  * the calculator is open and under the list once it is closed.
+ *
+ * The cost to implement is one figure for the whole Kaizen, typed just above "Use" (owner,
+ * 2026-11-30): it comes off the first year's saving only, as it is paid once.
  */
 export function SavingCalculator({
   initial,
+  initialCost,
   t,
   onUse,
   onClear,
   onFold,
 }: {
   initial: readonly KaizenSavingLine[] | null;
+  /** The Kaizen's cost to implement as saved, so a reopened calculator shows it. */
+  initialCost: number | null;
   t: KaizenStrings['calc'];
   onUse: (result: SavingCalcResult) => void;
   /** The list lost its last saving that calculates: the Kaizen keeps no calculation. */
@@ -76,8 +82,11 @@ export function SavingCalculator({
     wasOpen.current = open;
   }, [open]);
   const [items, setItems] = useState<LineItem[]>(() => (initial ?? []).map((line) => item(line, false)));
+  const [costText, setCostText] = useState(() => (initialCost ? String(initialCost) : ''));
+  const cost = costText.trim() === '' ? 0 : Number(costText);
+  const costBad = !Number.isFinite(cost) || cost < 0;
   const lines = items.map((i) => i.line);
-  const summary = savingSummary(lines);
+  const summary = costBad ? null : savingSummary(lines, cost);
   const names = lineNames(lines);
 
   /** Closed, a removal is kept at once (the list is what the Kaizen holds); open, it waits for "Use". */
@@ -86,7 +95,7 @@ export function SavingCalculator({
     setItems(rest);
     if (open) return;
     const restLines = rest.map((i) => i.line);
-    const kept = savingSummary(restLines);
+    const kept = savingSummary(restLines, costBad ? 0 : cost);
     if (kept) {
       onUse({
         annualSaving: kept.annualSaving,
@@ -163,6 +172,18 @@ export function SavingCalculator({
           onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
         />
       ) : null}
+      {items.length ? (
+        <Field
+          label={t.cost}
+          value={costText}
+          keyboardType="decimal-pad"
+          maxLength={16}
+          hint={t.costHint}
+          {...(costBad ? { error: t.costBad } : {})}
+          onChangeText={setCostText}
+          testID="kaizen-calc-cost"
+        />
+      ) : null}
       {summary ? (
         <View style={styles.totals}>
           <View style={styles.total}>
@@ -170,8 +191,14 @@ export function SavingCalculator({
             <Text style={styles.figure}>{formatRupees(summary.annualSaving)}</Text>
           </View>
           <View style={styles.total}>
-            <Label>{t.cost}</Label>
-            <Text style={styles.figure}>{formatRupees(summary.implementationCost)}</Text>
+            <Label>{t.firstYear}</Label>
+            <Text style={styles.figure}>{formatRupees(summary.firstYearSaving)}</Text>
+            <Muted>{t.firstYearHint}</Muted>
+          </View>
+          <View style={styles.total}>
+            <Label>{t.laterYears}</Label>
+            <Text style={styles.figure}>{formatRupees(summary.annualSaving)}</Text>
+            <Muted>{t.laterYearsHint}</Muted>
           </View>
         </View>
       ) : null}
@@ -212,7 +239,7 @@ function lineAnnual(result: SavingResult | null): number | null {
 }
 
 /**
- * Every saving in three fixed columns. The columns keep their widths whatever the numbers;
+ * Every saving in two fixed columns, then the total, the cost, the first year and the years after. The columns keep their widths whatever the numbers;
  * a name wraps inside its own column, and a figure shrinks to fit rather than wrap, so
  * nothing shifts on a narrow phone.
  */
@@ -225,7 +252,7 @@ function SavingTable({
   lines: readonly KaizenSavingLine[];
   names: readonly string[];
   t: KaizenStrings['calc'];
-  total: { annualSaving: number; implementationCost: number } | null;
+  total: { annualSaving: number; implementationCost: number; firstYearSaving: number } | null;
 }) {
   const styles = useStyles();
   const name = (text: string, bold = false) => (
@@ -250,24 +277,32 @@ function SavingTable({
       <View style={[styles.row, styles.headRow]}>
         {name(t.tableKaizen, true)}
         {head(t.tableAnnual)}
-        {head(t.tableCost)}
       </View>
-      {lines.map((line, i) => {
-        const result = calcSavingLine(line);
-        return (
-          <View key={i} style={[styles.row, styles.rowRule]}>
-            {name(names[i] ?? '')}
-            {money(lineAnnual(result))}
-            {money(result ? result.inv : null)}
-          </View>
-        );
-      })}
-      {total ? (
-        <View style={[styles.row, styles.rowRule, styles.totalRow]}>
-          {name(t.tableTotal, true)}
-          {money(total.annualSaving, true)}
-          {money(total.implementationCost, true)}
+      {lines.map((line, i) => (
+        <View key={i} style={[styles.row, styles.rowRule]}>
+          {name(names[i] ?? '')}
+          {money(lineAnnual(calcSavingLine(line)))}
         </View>
+      ))}
+      {total ? (
+        <>
+          <View style={[styles.row, styles.rowRule, styles.totalRow]}>
+            {name(t.tableTotal, true)}
+            {money(total.annualSaving, true)}
+          </View>
+          <View style={[styles.row, styles.rowRule]}>
+            {name(t.tableCost)}
+            {money(-total.implementationCost)}
+          </View>
+          <View style={[styles.row, styles.rowRule, styles.totalRow]}>
+            {name(t.firstYear, true)}
+            {money(total.firstYearSaving, true)}
+          </View>
+          <View style={[styles.row, styles.rowRule]}>
+            {name(t.laterYears, true)}
+            {money(total.annualSaving, true)}
+          </View>
+        </>
       ) : null}
     </View>
   );

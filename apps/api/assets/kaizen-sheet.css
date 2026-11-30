@@ -96,5 +96,9 @@ width:210mm;height:297mm;margin:24px auto;box-sizing:border-box;padding:26px 28p
 .kz-text{white-space:pre-line;overflow-wrap:anywhere}
 .kz-box,.kz-ba,.kz-callout{break-inside:avoid}
 /* The savings calculator's working (0068): its own indentation kept, never cut off. */
+.kz-years{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0;border-top:1px solid var(--green-line);border-bottom:1px solid var(--green-line);padding:5px 0}
+.kz-years div{display:flex;flex-direction:column;gap:1px}
+.kz-years b{font-size:12px}
+.kz-years i{font-style:normal;font-size:8.5px;line-height:1.3}
 .kz-working{margin-top:6px;border-top:1px solid var(--green-line);padding-top:5px}
 .kz-working span{display:block;margin-top:2px;font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;font-size:8.5px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}

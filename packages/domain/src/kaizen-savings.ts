@@ -86,7 +86,6 @@ export interface SavingField {
 }
 
 // ---------- shared fields ----------
-const INV: SavingField = { id: 'inv', label: 'One-time investment', sub: 'optional, for payback', unit: 'Rs', def: 0, optional: true };
 const DAYS: SavingField = { id: 'days', label: 'Working days per month', unit: 'days', def: 26, chips: [25, 26, 30], chipSuffix: ' days' };
 const SHIFT: SavingField = { id: 'shift', label: 'Shift hours', unit: 'hr', def: 8, chips: [8, 9, 12], chipSuffix: '-hr' };
 const OPS: SavingField = { id: 'ops', label: 'Number of operators', unit: 'operators', def: 1 };
@@ -141,7 +140,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'shifts', label: 'Shifts per day', unit: 'shifts', def: 1, chips: [1, 2, 3], chipSuffix: '' },
       { ...OPS, label: 'Operators', sub: 'per shift' },
       { ...WAGE(800), label: 'Wage', unit: 'Rs', units: U_WAGE },
-      { ...SHIFT, when: ['wUnit', 'day'] }, DAYS, INV,
+      { ...SHIFT, when: ['wUnit', 'day'] }, DAYS,
     ],
     calc: (g, s) => {
       const unitMin = s.tUnit === 'min', each = unitMin ? g('t') / 60 : g('t'), hrs = each * g('times') * g('shifts');
@@ -174,7 +173,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { ...DAYS, when: ['mode', 'output'] },
       { id: 'hrs', label: 'Hours saved per month', sub: 'machine or labour hours recovered', unit: 'hr/month', def: 8, when: ['mode', 'hours'] },
       { id: 'rate', label: 'Machine running cost', sub: 'what it costs to run the machine (power, tooling, maintenance, depreciation), per hour or per minute; add the operator\'s wage if their time is freed too', unit: 'Rs', units: U_RATE, def: 100 },
-      INV,
     ],
     calc: (g, s) => {
       const perMin = s.rUnit === 'min', rateHr = perMin ? g('rate') * 60 : g('rate'), rw = rs(g('rate'), 2) + (perMin ? '/min' : '/hr');
@@ -216,7 +214,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
     label: 'Manpower released', title: 'Manpower released', cls: 'hard',
     pqcdsm: ['Productivity', 'Cost'],
     note: 'Whole persons no longer needed on this work. Hard saving only if they really leave it (moved to a vacant job, contract ended, overtime stopped).',
-    fields: [{ id: 'persons', label: 'Persons released', unit: 'persons', def: 1 }, { id: 'wage', label: 'Per-day wage', sub: 'per person', unit: 'Rs/day', def: 600 }, DAYS, INV],
+    fields: [{ id: 'persons', label: 'Persons released', unit: 'persons', def: 1 }, { id: 'wage', label: 'Per-day wage', sub: 'per person', unit: 'Rs/day', def: 600 }, DAYS],
     calc: (g) => {
       const day = g('persons') * g('wage'), month = day * g('days');
       return {
@@ -233,7 +231,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
     fields: [
       { id: 'ms', label: 'Time lost per motion', sub: 'bending to pick up, reaching, turning, walking, searching', unit: 'sec', def: 3 },
       { id: 'mn', label: 'Times per operator per day', unit: 'times', def: 100 },
-      OPS, WAGE(600), SHIFT, DAYS, INV,
+      OPS, WAGE(600), SHIFT, DAYS,
     ],
     calc: (g) => {
       const sec = g('ms') * g('mn') * g('ops'), hrs = sec / 3600, rate = g('wage') / g('shift'), day = hrs * rate, month = day * g('days');
@@ -255,7 +253,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'wa', label: 'Waiting per operator per day, after', unit: 'time', units: U_TIME, def: 0 },
       OPS, WAGE(600), SHIFT, DAYS,
       { id: 'mrate', label: 'Machine hour rate, if the machine also waited', sub: 'optional', unit: 'Rs/hr', def: 0, optional: true },
-      INV,
     ],
     calc: (g, s) => {
       const u = s.tUnit === 'min' ? 'min' : 'hr', hrs = (g('wb') - g('wa')) * (u === 'min' ? 1 / 60 : 1), rate = g('wage') / g('shift'), m = or0(g('mrate'));
@@ -280,7 +277,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       LRATE, MRATE,
       { id: 'cnb', label: 'Consumables, tooling, power per piece, before', sub: 'optional', unit: 'Rs/pc', def: 0, optional: true },
       { id: 'cna', label: 'Consumables, tooling, power per piece, after', sub: 'optional', unit: 'Rs/pc', def: 0, optional: true },
-      PCS, KIND('soft'), INV,
+      PCS, KIND('soft'),
     ],
     calc: (g, s) => {
       const h = hoursPer(s, 'cUnit', 'min'), u = s.cUnit || 'min', perHr = g('lrate') + g('mrate');
@@ -306,7 +303,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'xm', label: 'Extra material scrapped per piece', sub: 'optional: chips, trimmings', unit: 'qty', units: U_QTY, def: 0, optional: true },
       { id: 'xmr', label: 'Material rate per unit', sub: 'optional', unit: 'Rs', def: 0, optional: true },
       { id: 'xc', label: 'Tooling / consumables per piece', sub: 'optional: insert wear, grinding wheel, paint', unit: 'Rs/pc', def: 0, optional: true },
-      PCS, KIND('hard'), INV,
+      PCS, KIND('hard'),
     ],
     calc: (g, s) => {
       const h = hoursPer(s, 'cUnit', 'min'), u = s.cUnit || 'min', time = g('xt') * h * (g('mrate') + g('lrate')), mat = or0(g('xm')) * or0(g('xmr')), tool = or0(g('xc'));
@@ -327,7 +324,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'tpp', label: 'Time to make one piece', unit: 'time', units: U_CYC, def: 5 },
       LRATE, MRATE,
       { id: 'stock', label: 'Excess stock no longer held', sub: 'average value of the extra pieces that used to sit in stock', unit: 'Rs', def: 100000 },
-      ICC, KIND('hard'), INV,
+      ICC, KIND('hard'),
     ],
     calc: (g, s) => {
       const h = hoursPer(s, 'cUnit', 'min'), hrs = g('pcs') * g('tpp') * h, work = hrs * (g('lrate') + g('mrate')), hold = (g('stock') * g('icc')) / 100 / 12, month = work + hold;
@@ -347,7 +344,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
     fields: [
       { id: 'vb', label: 'Average inventory value, before', sub: 'raw material, WIP or finished goods', unit: 'Rs', def: 1000000 },
       { id: 'va', label: 'Average inventory value, after', unit: 'Rs', def: 500000 },
-      ICC, KIND('hard'), INV,
+      ICC, KIND('hard'),
     ],
     calc: (g, s) => {
       const cut = g('vb') - g('va'), year = (cut * g('icc')) / 100;
@@ -370,7 +367,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'after', label: 'Rejected or reworked jobs per month, after', unit: 'jobs', def: 0 },
       { id: 'cost', label: 'Cost price per job', sub: 'material + labour + overhead − scrap value; or the rework cost', unit: 'Rs/job', def: 1000, optional: true },
       { id: 'sp', label: 'Selling price per job', sub: 'only if the cost price is not known: ' + COST_SHARE * 100 + '% of it is used', unit: 'Rs/job', def: '', optional: true },
-      INV,
     ],
     calc: (g) => {
       const fromSp = !Number.isFinite(g('cost')), loss = fromSp ? g('sp') * COST_SHARE : g('cost'), avoided = g('before') - g('after'), month = avoided * loss, w: string[] = [];
@@ -389,7 +385,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'lta', label: 'Lead time per consignment, after', unit: 'days', def: 6 },
       { id: 'dy', label: 'Working days per year', unit: 'days', def: 300, chips: [300, 312, 365], chipSuffix: ' days' },
       { id: 'profit', label: 'Profit per consignment', sub: 'selling price − all costs of one consignment', unit: 'Rs', def: 10000 },
-      KIND('soft'), INV,
+      KIND('soft'),
     ],
     calc: (g, s) => {
       const nb = g('dy') / g('ltb'), na = g('dy') / g('lta'), extra = na - nb, year = extra * g('profit');
@@ -417,7 +413,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'scrap', label: 'Scrap', opts: [['none', 'No scrap'], ['pay', 'We pay to dispose of it'], ['sell', 'We sell it']], def: 'none' },
       { id: 'srate', label: 'Scrap rate per unit', sub: 'disposal charge or scrap selling price, Rs per kg, litre…', unit: 'Rs', def: 0, optional: true },
       { id: 'freq', label: 'Saving is', opts: [['month', 'Recurring, every month'], ['once', 'One time only']], def: 'month' },
-      INV,
     ],
     calc: (g, s) => {
       const u = s.qtyUnit || 'kg', once = s.freq === 'once', byTotal = s.basis === 'total', per = g('mb') - g('ma');
@@ -450,7 +445,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'ca', label: 'Cost per unit, after', unit: 'Rs', def: 90 },
       { id: 'qty', label: 'Quantity', sub: 'pieces, kg, trips… in the period below', unit: 'nos', def: 100 },
       { id: 'freq', label: 'Quantity is', opts: [['month', 'Per month'], ['year', 'Per year'], ['once', 'One time only (this lot)']], def: 'month' },
-      INV,
     ],
     calc: (g, s) => {
       const per = g('cb') - g('ca'), total = per * g('qty'), d = s.desc ? s.desc + ': ' : '';
@@ -473,7 +467,6 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'ha', label: 'Running hours per day, after', unit: 'hr', def: 8 },
       DAYS,
       { id: 'tariff', label: 'Rate per unit (kWh)', sub: 'from your power bill, Rs 8–11 for most industrial connections', unit: 'Rs/kWh', def: 9 },
-      INV,
     ],
     calc: (g, s) => {
       const watts = s.loadUnit === 'W', k = watts ? 1 / 1000 : 1, u = watts ? ' W' : ' kW';
@@ -497,7 +490,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'rb', label: 'Used per month, before', unit: 'res', units: U_RES, def: 100 },
       { id: 'ra', label: 'Used per month, after', unit: 'res', units: U_RES, def: 80 },
       { id: 'rate', label: 'Rate per unit', sub: 'water Rs/kL, diesel Rs/litre, LPG Rs/kg, PNG Rs/scm, disposal Rs/kg', unit: 'Rs', def: 90 },
-      KIND('hard'), INV,
+      KIND('hard'),
     ],
     calc: (g, s) => {
       const r = RES[s.res ?? ''] ?? RES.other!, saved = g('rb') - g('ra'), month = saved * g('rate'), co2 = (saved * 12 * r.co2) / 1000;
@@ -517,7 +510,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
     fields: [
       { id: 'area', label: 'Floor space freed', unit: 'area', units: U_AREA, def: 100 },
       { id: 'rent', label: 'Rent per sq ft per month', sub: 'plant rent, or market rent nearby', unit: 'Rs/sq ft', def: 25 },
-      KIND('soft'), INV,
+      KIND('soft'),
     ],
     calc: (g, s) => {
       const sqm = s.areaUnit === 'sqm', sqft = sqm ? g('area') * SQFT_PER_SQM : g('area'), month = sqft * g('rent'), w: string[] = [];
@@ -552,7 +545,7 @@ export const SAVING_TYPES: Record<KaizenSavingType, SavingType> = {
       { id: 'desc', label: 'What is saved and how', unit: 'text', def: '' },
       { id: 'freq', label: 'How often', opts: [['month', 'Every month'], ['once', 'One time only']], def: 'month' },
       { id: 'monthly', label: 'Amount', sub: 'per month, or the one-time total', unit: 'Rs', def: 0 },
-      KIND('hard'), INV,
+      KIND('hard'),
     ],
     calc: (g, s) => {
       const cls = kindOf(s, 'hard'), d = s.desc ? s.desc + ': ' : '';
@@ -626,20 +619,17 @@ export interface SavingResult {
   /** Safety: cost avoided per year, risk-based. */
   avoided?: number;
   cost?: number;
-  inv: number;
-  payback?: number;
-  roi?: number;
   headline: string;
   working: string[];
   warn: string;
   times?: { sev: number; before: number; after: number; drop: number };
 }
 
-function calcSafety(T: SavingType, g: V, s: S, inv: number): SavingResult {
+function calcSafety(T: SavingType, g: V, s: S): SavingResult {
   const sev = clamp15(g('sev')), drop = g('nb') - g('na');
   const work = ['Could happen ' + plain(g('nb')) + ' times a year before, ' + plain(g('na')) + ' after: ' + plain(drop) + ' fewer per year (' + SEVERITY[sev] + ')'];
   const out: SavingResult = {
-    type: 'safety', label: T.label, cls: 'avoid', year: 0, month: 0, inv, avoided: 0, headline: '', working: work,
+    type: 'safety', label: T.label, cls: 'avoid', year: 0, month: 0, avoided: 0, headline: '', working: work,
     warn: drop < 0 ? 'It could happen more often after the change.' : '',
     times: { sev, before: g('nb'), after: g('na'), drop },
   };
@@ -662,7 +652,6 @@ function calcSafety(T: SavingType, g: V, s: S, inv: number): SavingResult {
     out.cost = cost;
     work.push('Cost avoided per year = ' + plain(drop) + ' fewer accidents × ' + rs(cost) + ' = ' + rs(out.avoided));
   }
-  if (inv > 0) work.push('Cost of the fix = ' + rs(inv) + (out.avoided! > 0 ? '; pays back in ' + fmt(inv / (out.avoided! / 12), 1) + ' months of cost avoided' : ''));
   out.headline = 'Accidents per year ' + plain(g('nb')) + ' → ' + plain(g('na')) + (out.avoided ? '; ' + rs(out.avoided) + ' per year avoided' : '');
   return out;
 }
@@ -678,50 +667,61 @@ export function calcSavingLine(line: KaizenSavingLine): SavingResult | null {
     else n[k] = num(x);
   }
   const g: V = (key) => n[key] ?? NaN;
-  const inv = Number.isFinite(g('inv')) ? g('inv') : 0;
+  // An older line may still hold its own 'inv': the cost is now one figure for the whole
+  // Kaizen (the form's cost to implement), so it is not read here.
 
-  if (T.safety || !T.calc) return calcSafety(T, g, s, inv);
+  if (T.safety || !T.calc) return calcSafety(T, g, s);
 
   const r = T.calc(g, s);
   const cls = r.cls ?? T.cls, extra = r.after ?? [];
   if (r.once !== undefined) {
-    return { type: line.type, label: T.label, cls, once: r.once, month: 0, year: 0, inv, payback: NaN, roi: NaN,
-      headline: rs(r.once) + ' one-time', working: [...r.working, ...(inv > 0 ? ['Investment = ' + rs(inv)] : []), ...extra], warn: r.warn ?? '' };
+    return { type: line.type, label: T.label, cls, once: r.once, month: 0, year: 0,
+      headline: rs(r.once) + ' one-time', working: [...r.working, ...extra], warn: r.warn ?? '' };
   }
   const month = r.month ?? NaN, year = month * 12;
   const working = [...r.working, 'Per year = ' + rs(month, 2) + ' × 12 = ' + rs(year)];
-  const payback = inv > 0 && month > 0 ? inv / month : NaN;
-  const roi = inv > 0 ? ((year - inv) / inv) * 100 : NaN;
-  if (inv > 0) {
-    working.push('Investment = ' + rs(inv) + (Number.isFinite(payback)
-      ? '; payback = ' + rs(inv) + ' ÷ ' + rs(month) + ' per month = ' + fmt(payback, 1) + ' months'
-      : '; no payback (saving is zero or negative)'));
-    working.push('First-year net saving = ' + rs(year) + ' − ' + rs(inv) + ' = ' + rs(year - inv));
-  }
-  return { type: line.type, label: T.label, cls, ...(r.day !== undefined ? { day: r.day } : {}), month, year, inv, payback, roi,
+  return { type: line.type, label: T.label, cls, ...(r.day !== undefined ? { day: r.day } : {}), month, year,
     headline: rs(year) + ' per year', working: [...working, ...extra], warn: r.warn ?? '' };
 }
 
-export interface SavingTotals { hard: number; soft: number; inv: number; total: number; payback: number; count: number; safety: number; oneTime: number; avoided: number }
+export interface SavingTotals { hard: number; soft: number; total: number; count: number; safety: number; oneTime: number; avoided: number }
 
 /** Totals across all lines of one Kaizen. `total` (hard + soft, per year) is the sheet's annual saving. */
 export function savingTotals(results: readonly (SavingResult | null)[]): SavingTotals {
-  const t: SavingTotals = { hard: 0, soft: 0, inv: 0, total: 0, payback: NaN, count: results.length, safety: 0, oneTime: 0, avoided: 0 };
+  const t: SavingTotals = { hard: 0, soft: 0, total: 0, count: results.length, safety: 0, oneTime: 0, avoided: 0 };
   for (const r of results) {
     if (!r) continue;
     if (r.once !== undefined) t.oneTime += r.once;
     if (r.cls === 'hard') t.hard += r.year;
     if (r.cls === 'soft') t.soft += r.year;
     if (r.cls === 'avoid') { t.safety += 1; t.avoided += r.avoided ?? 0; }
-    t.inv += r.inv || 0;
   }
   t.total = t.hard + t.soft;
-  if (t.inv > 0 && t.total > 0) t.payback = t.inv / (t.total / 12);
   return t;
 }
 
+/**
+ * The first year's saving: the annual saving less the cost to implement, which the company
+ * paid out that year (owner, 2026-11-30). From the second year on the saving is the annual
+ * saving whole, as the cost is paid once. Negative when the cost is more than a year's saving.
+ */
+export function firstYearSaving(annualSaving: number, implementationCost: number | null): number {
+  return annualSaving - (implementationCost ?? 0);
+}
+
+/** The first-year and second-year-on lines, as printed under the working and on the sheet. */
+export function firstYearText(annualSaving: number, implementationCost: number | null): string[] {
+  const cost = implementationCost ?? 0;
+  const out = [
+    'Saving in the first year = annual saving ' + rs(annualSaving, 2) + ' − cost of implementation ' + rs(cost, 2) + ' = ' + rs(firstYearSaving(annualSaving, cost), 2),
+    'Saving from the second year on = ' + rs(annualSaving, 2) + ' per year (the cost of implementation is paid once)',
+  ];
+  if (cost > 0 && annualSaving > 0) out.push('Payback = ' + rs(cost, 2) + ' ÷ ' + rs(annualSaving / 12, 2) + ' per month = ' + fmt(cost / (annualSaving / 12), 1) + ' months');
+  return out;
+}
+
 /** The working as plain text, as printed in the Benefits block of the Kaizen sheet. */
-export function savingsText(results: readonly (SavingResult | null)[]): string {
+export function savingsText(results: readonly (SavingResult | null)[], implementationCost = 0): string {
   const rows = results.filter((r): r is SavingResult => r !== null);
   if (!rows.length) return '';
   const out: string[] = [];
@@ -730,12 +730,12 @@ export function savingsText(results: readonly (SavingResult | null)[]): string {
     for (const w of r.working) out.push('   ' + w);
   });
   const t = savingTotals(rows);
-  if (t.total > 0 || t.inv > 0) {
+  if (t.total > 0 || implementationCost > 0) {
     let s = 'Total annual saving = ' + rs(t.total);
     if (t.hard && t.soft) s += ' (hard ' + rs(t.hard) + ' + soft ' + rs(t.soft) + ')';
     else if (t.soft && !t.hard) s += ' (soft saving)';
-    if (t.inv > 0) s += '; total investment = ' + rs(t.inv) + (Number.isFinite(t.payback) ? '; payback = ' + fmt(t.payback, 1) + ' months' : '');
     out.push(s);
+    out.push(...firstYearText(Math.max(0, t.total), implementationCost));
   }
   if (t.oneTime) out.push('One-time benefit = ' + rs(t.oneTime) + ' (shown separately, not part of the yearly saving)');
   if (t.avoided) out.push('Safety cost avoided = ' + rs(t.avoided) + ' per year, risk-based (shown separately, not part of the yearly saving)');
@@ -743,17 +743,22 @@ export function savingsText(results: readonly (SavingResult | null)[]): string {
 }
 
 /**
- * What the calculator hands the sheet: its lines, the working, and the two rupee boxes it
- * fills. `annualSaving` is hard + soft per year (a negative total is 0: the box takes ₹0 up);
- * `implementationCost` is the investment across lines. Null when no line calculates, or
- * when a total is no rupee figure the sheet can hold (a 0 shift or wage divides by zero).
+ * What the calculator hands the sheet: its lines, the working, and the rupee boxes it fills.
+ * `annualSaving` is hard + soft per year (a negative total is 0: the box takes ₹0 up), the
+ * saving from the second year on. `implementationCost` is the one cost to implement typed
+ * above "Use" (blank is 0), and `firstYearSaving` is the annual saving less it. Null when no
+ * line calculates, or when a figure is no rupee amount the sheet can hold (a 0 shift or wage
+ * divides by zero).
  */
-export function savingSummary(lines: readonly KaizenSavingLine[]): { annualSaving: number; implementationCost: number; working: string } | null {
+export function savingSummary(
+  lines: readonly KaizenSavingLine[],
+  implementationCost: number = 0,
+): { annualSaving: number; implementationCost: number; firstYearSaving: number; working: string } | null {
   const results = lines.map(calcSavingLine);
   if (!results.some(Boolean)) return null;
   const t = savingTotals(results);
   const round = (x: number) => Math.round(Math.max(0, x) * 100) / 100;
-  const annualSaving = round(t.total), implementationCost = round(t.inv);
-  if (!rupeesSchema.safeParse(annualSaving).success || !rupeesSchema.safeParse(implementationCost).success) return null;
-  return { annualSaving, implementationCost, working: savingsText(results) };
+  const annualSaving = round(t.total), cost = round(Number.isFinite(implementationCost) ? implementationCost : 0);
+  if (!rupeesSchema.safeParse(annualSaving).success || !rupeesSchema.safeParse(cost).success) return null;
+  return { annualSaving, implementationCost: cost, firstYearSaving: firstYearSaving(annualSaving, cost), working: savingsText(results, cost) };
 }

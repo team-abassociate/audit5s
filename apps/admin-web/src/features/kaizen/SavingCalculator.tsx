@@ -28,15 +28,22 @@ export interface SavingCalcResult {
  * The savings calculator on the web form: the phone's (`saving-calculator.tsx`), with the
  * same domain arithmetic (`packages/domain` kaizen-savings). "Use this saving" hands the
  * form the annual saving, the cost to implement and the working to keep with the Kaizen.
+ *
+ * The cost to implement is one figure for the whole Kaizen, typed just above "Use this
+ * saving" (owner, 2026-11-30): it comes off the first year's saving only, as it is paid once.
  */
 export function SavingCalculator({
   initial,
+  initialCost,
   onUse,
 }: {
   initial: readonly KaizenSavingLine[] | null;
+  /** The Kaizen's cost to implement as saved, so a reopened calculator shows it. */
+  initialCost: number | null;
   onUse: (result: SavingCalcResult) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [costText, setCostText] = useState(() => (initialCost ? String(initialCost) : ''));
   const [lines, setLines] = useState<KaizenSavingLine[]>(() => (initial ? [...initial] : []));
   const box = useRef<HTMLDivElement>(null);
   /**
@@ -70,7 +77,9 @@ export function SavingCalculator({
     );
   }
 
-  const summary = savingSummary(lines);
+  const cost = costText.trim() === '' ? 0 : Number(costText);
+  const costBad = !Number.isFinite(cost) || cost < 0;
+  const summary = costBad ? null : savingSummary(lines, cost);
   const setValue = (index: number, values: KaizenSavingLine['values']) =>
     setLines((all) => all.map((line, i) => (i === index ? { ...line, values: { ...line.values, ...values } } : line)));
 
@@ -110,15 +119,30 @@ export function SavingCalculator({
           </Select>
         </Field>
       ) : null}
+      {lines.length ? (
+        <Field
+          label="Cost of implementation, ₹ (one-time)"
+          hint="What the company spent once to put the Kaizen in. Leave blank if it cost nothing."
+          {...(costBad ? { error: 'Enter the cost in rupees, 0 or more.' } : {})}
+        >
+          <Input inputMode="decimal" maxLength={16} value={costText} onChange={(event) => setCostText(event.target.value)} />
+        </Field>
+      ) : null}
       {summary ? (
-        <dl className="grid gap-4 sm:grid-cols-2">
+        <dl className="grid gap-4 sm:grid-cols-3">
           <div>
             <dt className="gb-label">Annual saving</dt>
             <dd className="gb-data text-lg font-semibold text-ink">{formatRupees(summary.annualSaving)}</dd>
           </div>
           <div>
-            <dt className="gb-label">Cost to implement</dt>
-            <dd className="gb-data text-lg font-semibold text-ink">{formatRupees(summary.implementationCost)}</dd>
+            <dt className="gb-label">Saving in the first year</dt>
+            <dd className="gb-data text-lg font-semibold text-ink">{formatRupees(summary.firstYearSaving)}</dd>
+            <dd className="text-xs text-ink-2">Annual saving − cost of implementation</dd>
+          </div>
+          <div>
+            <dt className="gb-label">Saving from the second year on</dt>
+            <dd className="gb-data text-lg font-semibold text-ink">{formatRupees(summary.annualSaving)}</dd>
+            <dd className="text-xs text-ink-2">The annual saving: the cost is paid only once</dd>
           </div>
         </dl>
       ) : null}

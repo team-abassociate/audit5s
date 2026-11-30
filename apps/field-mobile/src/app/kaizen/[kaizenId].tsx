@@ -3,7 +3,7 @@ import { Image, Linking, Pressable, ScrollView, Text, View } from 'react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Kaizen, KaizenDetail, KaizenExport, KaizenFields, KaizenPhotoKind, KaizenReviewDecision, KaizenStatus, Page } from '@audit5s/contracts';
-import { formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { KaizenPhotoViewer } from '../../components/kaizen-photo-viewer';
 import { Button, Card, CardHeader, ChoiceList, Chip, Data, ErrorBanner, Field, Hatch, Label, Muted, Screen, Slip, SlipText } from '../../components/ui';
 import { api, problemMessage } from '../../lib/api';
@@ -205,6 +205,9 @@ export default function KaizenDetailScreen() {
           {row('annualSaving', sheet.annualSaving ? formatRupees(sheet.annualSaving) : null)}
           {/* ₹0 is an answer: it cost nothing. */}
           {row('implementationCost', typeof sheet.implementationCost === 'number' ? formatRupees(sheet.implementationCost) : null)}
+          {/* The cost is paid once: it comes off the first year only. */}
+          {listRow(t.calc.firstYear, typeof sheet.annualSaving === 'number' ? `${formatRupees(firstYearSaving(sheet.annualSaving, sheet.implementationCost ?? null))} (${t.calc.firstYearHint})` : null)}
+          {listRow(t.calc.laterYears, typeof sheet.annualSaving === 'number' ? formatRupees(sheet.annualSaving) : null)}
           {listRow(t.calc.working, sheet.savingCalc?.working ?? null)}
           {row('ideaBy', sheet.ideaBy)}
           {row('implementedBy', sheet.implementedBy)}

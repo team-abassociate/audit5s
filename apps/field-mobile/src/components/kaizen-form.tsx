@@ -20,7 +20,7 @@ import {
   type Unit,
   type Zone,
 } from '@audit5s/contracts';
-import { formatDate, istDateKey, savingSummary, zoneDisplayLabel } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatRupees, istDateKey, savingSummary, zoneDisplayLabel } from '@audit5s/domain';
 import { api } from '../lib/api';
 import { discardProcessedPhoto, type ProcessedImage } from '../lib/capture/media';
 import { pickFromGallery } from '../lib/capture/gallery';
@@ -564,6 +564,24 @@ export function KaizenForm({
     setFieldError((errors) => ({ ...errors, annualSaving: undefined, implementationCost: undefined }));
   }
 
+  /**
+   * The first year against the years after (owner, 2026-11-30): the cost to implement is paid
+   * once, so it comes off the first year's saving only. Shown once an annual saving is in.
+   */
+  function yearSplit() {
+    const annual = texts?.annualSaving?.trim() ? Number(texts.annualSaving) : NaN;
+    const cost = texts?.implementationCost?.trim() ? Number(texts.implementationCost) : 0;
+    if (!Number.isFinite(annual) || !Number.isFinite(cost)) return null;
+    return (
+      <View>
+        <Label>{`${t.calc.firstYear}: ${formatRupees(firstYearSaving(annual, cost))}`}</Label>
+        <Muted>{t.calc.firstYearHint}</Muted>
+        <Label>{`${t.calc.laterYears}: ${formatRupees(annual)}`}</Label>
+        <Muted>{t.calc.laterYearsHint}</Muted>
+      </View>
+    );
+  }
+
   /** The calculator's working as last written, or as saved. */
   function savedCalc(): KaizenSavingCalc | null {
     return calcRef.current !== undefined ? calcRef.current : (savedRef.current.savingCalc ?? null);
@@ -928,6 +946,7 @@ export function KaizenForm({
             <View ref={calcBox} collapsable={false}>
               <SavingCalculator
                 initial={savedCalc()?.lines ?? null}
+                initialCost={savedRef.current.implementationCost ?? null}
                 t={t.calc}
                 onFold={() => showAtTop(calcBox.current)}
                 onUse={({ annualSaving, implementationCost, savingCalc }) => {
@@ -943,6 +962,7 @@ export function KaizenForm({
             </View>
             {textField('annualSaving')}
             {textField('implementationCost')}
+            {yearSplit()}
           </>
         );
       case 'people':
