@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { Check, Download, Undo2, X } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { KAIZEN_MAX_REOPENS } from '@audit5s/contracts';
 import type { KaizenDetail, KaizenExport, KaizenPhoto, KaizenReviewDecision } from '@audit5s/contracts';
-import { firstYearSaving, formatDate, formatDateTime, formatRupees, kaizenPlace } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatDateTime, formatRupees, kaizenPlace, uuidv7 } from '@audit5s/domain';
 import { Button, ErrorNotice, Field, SidePanel, Spinner, StatusChip } from '@/components/ui';
 import { KAIZEN_TONE } from '@/components/Status';
 import { api } from '@/lib/api';
@@ -129,10 +130,43 @@ function PhotoBox({ label, photo }: { label: string; photo: KaizenPhoto | null }
   );
 }
 
-/** The author's way back into the form: a draft carried on, or a Kaizen sent back fixed. */
+/**
+ * The author's way back into the form: a draft carried on, a Kaizen sent back fixed, or one
+ * still awaiting review taken back to edit (R-94, at most twice).
+ */
 function AuthorActions({ kaizen }: { kaizen: KaizenDetail }) {
   const { can, user } = useSession();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const reopen = useMutation({
+    mutationFn: () => api.post<KaizenDetail>(`/kaizens/${kaizen.id}/reopen`, undefined, uuidv7()),
+    onSuccess: (detail) => {
+      // The form reads this entry: it must already say DRAFT, or the form sends the author away.
+      queryClient.setQueryData(['kaizen', kaizen.id], detail);
+      void queryClient.invalidateQueries({ queryKey: ['kaizens'] });
+      void navigate({ to: '/kaizen/edit/$kaizenId', params: { kaizenId: kaizen.id } });
+    },
+  });
   if (!can('kaizen', 'create') || kaizen.authorUserId !== user?.id) return null;
+  if (kaizen.status === 'SUBMITTED') {
+    const left = KAIZEN_MAX_REOPENS - kaizen.reopenCount;
+    if (left <= 0) {
+      return (
+        <p className="text-sm text-ink-2">
+          Edited twice after submitting. Ask your Coordinator to send it back if it needs more changes.
+        </p>
+      );
+    }
+    return (
+      <div className="space-y-1">
+        <Button variant="secondary" disabled={reopen.isPending} onClick={() => reopen.mutate()}>
+          {reopen.isPending ? 'Opening…' : `Edit Kaizen (${left} ${left === 1 ? 'edit' : 'edits'} left)`}
+        </Button>
+        <p className="text-sm text-ink-2">Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.</p>
+        {reopen.error ? <ErrorNotice error={reopen.error} /> : null}
+      </div>
+    );
+  }
   if (kaizen.status !== 'DRAFT' && kaizen.status !== 'SENT_BACK') return null;
   return (
     <Link to="/kaizen/edit/$kaizenId" params={{ kaizenId: kaizen.id }} className="gb-btn gb-btn--primary">

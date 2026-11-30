@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { KAIZEN_MAX_REOPENS } from '@audit5s/contracts';
 import type { Kaizen, KaizenDetail, KaizenExport, KaizenFields, KaizenPhotoKind, KaizenReviewDecision, KaizenStatus, Page } from '@audit5s/contracts';
 import { firstYearSaving, formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { KaizenPhotoViewer } from '../../components/kaizen-photo-viewer';
 import { Button, Card, CardHeader, ChoiceList, Chip, Data, ErrorBanner, Field, Hatch, Label, Muted, Screen, Slip, SlipText } from '../../components/ui';
 import { api, problemMessage } from '../../lib/api';
 import { haptic } from '../../lib/haptics';
-import { getLocalKaizen, sheetOf } from '../../lib/db/kaizen.repository';
+import { getLocalKaizen, refreshLocalKaizens, sheetOf } from '../../lib/db/kaizen.repository';
 import { useLocalDatabase } from '../../lib/db/provider';
 import { DECISION_TONE, KAIZEN_STATUS_ICON, KAIZEN_STATUS_TONE, KAIZEN_STRINGS, type KaizenTextField } from '../../lib/kaizen-strings';
 import { useLanguage } from '../../lib/language-provider';
@@ -23,7 +24,8 @@ import { createThemedStyles } from '../../lib/theme';
  * online it is joined by `GET /kaizens/{id}` for the photos' view URLs and the whole review
  * history. A Coordinator's is the server's alone (they record nothing offline, R-24).
  *
- * Below the sheet: *Edit & resubmit* for the author of a Kaizen sent back, the Review section
+ * Below the sheet: *Edit & resubmit* for the author of a Kaizen sent back, *Edit Kaizen* for
+ * the author of one still awaiting review (R-94: twice at most, online), the Review section
  * for a Coordinator on a SUBMITTED one (a reason required to send back or reject), and the
  * Kaizen Sheet PDF for anyone online.
  */
@@ -99,6 +101,19 @@ export default function KaizenDetailScreen() {
     },
   });
 
+  // R-94: the author takes it back to DRAFT on the server, the phone's copy follows, and the
+  // form opens. Online only: the server counts the reopens.
+  const reopen = useMutation({
+    mutationFn: () => api.post<KaizenDetail>(`/kaizens/${encodeURIComponent(kaizenId)}/reopen`),
+    onSuccess: async (detail) => {
+      await refreshLocalKaizens(database, [detail]);
+      queryClient.setQueryData(['kaizen', kaizenId], detail);
+      void queryClient.invalidateQueries({ queryKey: ['local'] });
+      void queryClient.invalidateQueries({ queryKey: ['kaizens'] });
+      router.push({ pathname: '/kaizen/edit/[kaizenId]', params: { kaizenId } });
+    },
+  });
+
   // §4.6: queued, then polled until READY; the file opens from its short-lived URL.
   const exportPdf = useMutation({
     mutationFn: async () => {
@@ -170,6 +185,25 @@ export default function KaizenDetailScreen() {
             icon="edit"
             onPress={() => router.push({ pathname: '/kaizen/edit/[kaizenId]', params: { kaizenId: view.id } })}
           />
+        ) : null}
+
+        {local.data && online.data?.status === 'SUBMITTED' && view.status === 'SUBMITTED' ? (
+          online.data.reopenCount < KAIZEN_MAX_REOPENS ? (
+            <View style={styles.reopen}>
+              <ErrorBanner message={problemMessage(reopen.error)} />
+              <Button
+                testID="kaizen-reopen"
+                title={t.reopen(KAIZEN_MAX_REOPENS - online.data.reopenCount)}
+                variant="secondary"
+                icon="edit"
+                busy={reopen.isPending}
+                onPress={() => reopen.mutate()}
+              />
+              <Muted>{t.reopenHint}</Muted>
+            </View>
+          ) : (
+            <Muted>{t.reopenUsed}</Muted>
+          )
         ) : null}
 
         <Card>
@@ -430,6 +464,7 @@ function PhotoBox({ label, open, none, photo, onOpen }: { label: string; open: s
 }
 
 const useStyles = createThemedStyles((theme) => ({
+  reopen: { gap: theme.space.xs },
   content: { paddingBottom: theme.space.xl, gap: theme.space.md },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, marginBottom: theme.space.sm },
   theme: { fontFamily: theme.family.bold, fontSize: theme.font.heading, lineHeight: 24, color: theme.color.ink, marginBottom: theme.space.xs },

@@ -113,6 +113,8 @@ export const AUDIT_LOG_ACTIONS = [
   'kaizen.rejected',
   /** The author discarded their draft (R-49). The row stays, marked `discarded_at`. */
   'kaizen.discarded',
+  /** The author took back a SUBMITTED Kaizen to edit it, before review (R-94): at most twice. */
+  'kaizen.reopened',
   'kaizen.sustain_checked',
 ] as const;
 export const auditLogActionSchema = z.enum(AUDIT_LOG_ACTIONS);

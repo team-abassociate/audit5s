@@ -349,6 +349,9 @@ export const KAIZEN_TRANSITIONS: readonly Transition<KaizenStatus>[] = [
   { from: 'SUBMITTED', to: 'APPROVED', actors: ['COORDINATOR'] },
   { from: 'SUBMITTED', to: 'SENT_BACK', actors: ['COORDINATOR'], guards: ['reason_given'] },
   { from: 'SUBMITTED', to: 'REJECTED', actors: ['COORDINATOR'], guards: ['reason_given'] },
+  // R-94: the author takes it back before review to fix it, at most KAIZEN_MAX_REOPENS times.
+  // A Coordinator's own is approved on submit, so never waits here.
+  { from: 'SUBMITTED', to: 'DRAFT', actors: ['ZONE_LEADER'], note: 'Author reopens to edit' },
 ];
 
 const TABLES = {

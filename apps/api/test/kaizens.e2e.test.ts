@@ -1016,3 +1016,58 @@ describe('follow-through (R-69): alerts, waiting, people, sustain checks, the re
     expect((await world.request('GET', `${base}/register`, { token: as(world.actors.ZONE_LEADER) })).status).toBe(200);
   });
 });
+
+describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-11-30)', () => {
+  function reopen(actor: TestActor, kaizenId: string, key: string | null = randomUUID()) {
+    return world.request('POST', `${base}/${kaizenId}/reopen`, {
+      token: as(actor),
+      ...(key ? { headers: { 'idempotency-key': key } } : {}),
+    });
+  }
+
+  it('twice before review, editing and submitting again each time, and not a third time', async () => {
+    const leader = world.actors.ZONE_LEADER;
+    const kaizen = await submitted(leader);
+    expect((await reopen(leader, kaizen.id, null)).status).toBe(422);
+    const read = await world.request('GET', `${base}/${kaizen.id}`, { token: as(leader) });
+    const firstSubmitted = (read.body as KaizenDetail).submittedAt;
+    expect(firstSubmitted).not.toBeNull();
+
+    for (const round of [1, 2]) {
+      const response = await reopen(leader, kaizen.id);
+      expect(response.status).toBe(200);
+      expect(response.body as KaizenDetail).toMatchObject({ status: 'DRAFT', reopenCount: round });
+      // a draft again: the author edits it, and the first submission date stays
+      expect((response.body as KaizenDetail).submittedAt).toBe(firstSubmitted);
+      const patched = await world.request('PATCH', `${base}/${kaizen.id}`, { token: as(leader), body: { machine: `Press ${round}` } });
+      expect(patched.status).toBe(200);
+      // filed once: it can be edited, not deleted
+      const discard = await world.request('POST', `${base}/${kaizen.id}/discard`, {
+        token: as(leader),
+        headers: { 'idempotency-key': randomUUID() },
+      });
+      expect(discard.status).toBe(409);
+      expect((await submit(leader, kaizen.id)).status).toBe(200);
+    }
+    expect((await reopen(leader, kaizen.id)).status).toBe(409);
+
+    const { rows } = await world.owner.query(
+      `SELECT count(*)::int AS n FROM audit_log WHERE resource_id = $1 AND action = 'kaizen.reopened'`,
+      [kaizen.id],
+    );
+    expect(rows[0].n).toBe(2);
+  });
+
+  it('only the author, and only while it awaits review', async () => {
+    const kaizen = await submitted(world.actors.ZONE_LEADER);
+    expect((await reopen(otherLeader, kaizen.id)).status).toBe(404);
+    expect((await reopen(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
+    expect((await reopen(world.actors.CONSULTANT, kaizen.id)).status).toBe(403);
+
+    const still = await draft(world.actors.ZONE_LEADER);
+    expect((await reopen(world.actors.ZONE_LEADER, still.id)).status).toBe(409);
+
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    expect((await reopen(world.actors.ZONE_LEADER, kaizen.id)).status).toBe(409);
+  });
+});

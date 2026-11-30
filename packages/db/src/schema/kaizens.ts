@@ -89,6 +89,8 @@ export const kaizens = pgTable(
     /** First submission; a resubmission does not move it. Dashboard periods count by it. */
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     lastSubmissionId: uuid('last_submission_id'),
+    /** R-94 (0071): times the author took it back from SUBMITTED to edit it; at most 2. */
+    reopenCount: smallint('reopen_count').notNull().default(0),
     /** Set when the author discards the DRAFT (R-49, 0045). Left out of every list; never deleted. */
     discardedAt: timestamp('discarded_at', { withTimezone: true }),
     ...timestamps,

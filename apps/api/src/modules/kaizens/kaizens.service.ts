@@ -25,7 +25,7 @@ import type {
   ReviewKaizenRequest,
   SubmitKaizenRequest,
 } from '@audit5s/contracts';
-import { kaizenFieldsSchema } from '@audit5s/contracts';
+import { KAIZEN_MAX_REOPENS, kaizenFieldsSchema } from '@audit5s/contracts';
 import {
   ALLOWED_IMAGE_TYPES,
   assertTransition,
@@ -383,7 +383,12 @@ export class KaizensService {
         unitId: current.unitId,
         resourceType: 'kaizen',
         resourceId: kaizenId,
-        data: { kaizenNo: current.kaizenNo, theme: current.theme, authorName: current.authorName, resubmitted: current.status === 'SENT_BACK' },
+        data: {
+          kaizenNo: current.kaizenNo,
+          theme: current.theme,
+          authorName: current.authorName,
+          resubmitted: current.status === 'SENT_BACK' || current.reopenCount > 0,
+        },
       });
     });
     return this.get(scope, kaizenId);
@@ -403,6 +408,13 @@ export class KaizensService {
         throw AppError.notFound('No such Kaizen');
       }
       if (current.discardedAt) return;
+      // R-94: a Kaizen reopened after submitting is a draft again, but it was filed: it stays.
+      if (current.submittedAt) {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} was submitted: it can be edited and submitted again, not deleted`,
+        );
+      }
       if (current.status !== 'DRAFT' || !(await this.repository.discard(tx, kaizenId))) {
         throw AppError.conflict(
           'INVALID_STATE_TRANSITION',
@@ -421,6 +433,48 @@ export class KaizensService {
         }),
       );
     });
+  }
+
+  /**
+   * `POST /kaizens/{id}/reopen` (R-94): the author takes a SUBMITTED Kaizen back to DRAFT to
+   * fix it before the Coordinator reviews it, at most `KAIZEN_MAX_REOPENS` times. They then
+   * submit it again, as any draft; its first submission date stays. Online only.
+   */
+  async reopen(scope: ScopeContext, kaizenId: string): Promise<KaizenDetail> {
+    const write = scopeFor(scope, 'kaizen:create');
+    await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
+      const current = await this.repository.findById(write, kaizenId, tx);
+      if (!current || current.authorUserId !== scope.actor.userId) {
+        throw AppError.notFound('No such Kaizen');
+      }
+      if (current.discardedAt || current.status !== 'SUBMITTED') {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} is ${current.status}: only a Kaizen awaiting review can be taken back to edit`,
+        );
+      }
+      if (current.reopenCount >= KAIZEN_MAX_REOPENS) {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} has been edited after submitting ${KAIZEN_MAX_REOPENS} times already`,
+        );
+      }
+      this.transition(scope, 'SUBMITTED', 'DRAFT', []);
+      if (!(await this.repository.reopen(tx, kaizenId, KAIZEN_MAX_REOPENS))) throw this.notEditable(current);
+      await insertAuditLog(
+        tx,
+        auditLogRow({
+          action: 'kaizen.reopened',
+          resourceType: 'kaizen',
+          resourceId: kaizenId,
+          unitId: current.unitId,
+          before: { status: 'SUBMITTED', reopenCount: current.reopenCount },
+          after: { status: 'DRAFT', reopenCount: current.reopenCount + 1 },
+        }),
+      );
+    });
+    return this.get(scope, kaizenId);
   }
 
   // ------------------------------------------------------------ the reviewer's
@@ -931,6 +985,7 @@ function toKaizen(
     implementedBy: row.implementedBy,
     status: row.status,
     submittedAt: iso(row.submittedAt),
+    reopenCount: row.reopenCount,
     latestReview: latestReview ? toReview(latestReview) : null,
     beforePhoto,
     afterPhoto,

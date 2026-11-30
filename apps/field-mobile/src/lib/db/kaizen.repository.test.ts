@@ -431,6 +431,7 @@ function server(
     implementedBy: null,
     status: input.status,
     submittedAt: input.status === 'DRAFT' ? null : at,
+    reopenCount: 0,
     approvedAt: null,
     sustainChecks: [],
     nextSustainCheck: null,

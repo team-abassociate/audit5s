@@ -344,6 +344,19 @@ export class KaizensRepository extends BaseRepository {
     return updated.length > 0;
   }
 
+  /**
+   * R-94: the author takes a SUBMITTED Kaizen back to DRAFT, counting the reopen. False ⇒ it
+   * was reviewed, or out of reopens, by the time the lock came. 0071's trigger holds the same.
+   */
+  async reopen(tx: Transaction, kaizenId: string, maxReopens: number): Promise<boolean> {
+    const updated = await tx
+      .update(kaizens)
+      .set({ status: 'DRAFT', reopenCount: sql`${kaizens.reopenCount} + 1` })
+      .where(and(eq(kaizens.id, kaizenId), eq(kaizens.status, 'SUBMITTED'), lt(kaizens.reopenCount, maxReopens)))
+      .returning({ id: kaizens.id });
+    return updated.length > 0;
+  }
+
   /** Discards a DRAFT (R-49). False ⇒ it was no longer a live draft by the time the lock came. */
   async discard(tx: Transaction, kaizenId: string): Promise<boolean> {
     const updated = await tx

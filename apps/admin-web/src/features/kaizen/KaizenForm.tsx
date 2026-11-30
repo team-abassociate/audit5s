@@ -486,7 +486,8 @@ function Form({ initial }: { initial?: KaizenDetail }) {
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
-          {onServer && status === 'DRAFT' ? (
+          {/* R-94: a Kaizen taken back after submitting was filed: it is edited, not deleted. */}
+          {onServer && status === 'DRAFT' && !initial?.submittedAt ? (
             <Button variant="secondary" onClick={() => setConfirmDelete(true)}>
               Delete draft
             </Button>

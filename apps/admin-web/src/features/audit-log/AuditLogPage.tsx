@@ -101,6 +101,7 @@ export const ACTION_LABEL: Record<AuditLogAction, string> = {
   'kaizen.sent_back': 'Sent a Kaizen back',
   'kaizen.rejected': 'Rejected a Kaizen',
   'kaizen.discarded': 'Deleted a draft Kaizen',
+  'kaizen.reopened': 'Took a submitted Kaizen back to edit it',
   'kaizen.sustain_checked': 'Checked a Kaizen is still in place',
 };
 

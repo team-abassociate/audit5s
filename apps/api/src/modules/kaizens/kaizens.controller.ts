@@ -173,6 +173,27 @@ export class KaizensController {
   }
 
   /**
+   * R-94: the author takes their SUBMITTED Kaizen back to DRAFT to fix it, before review, at
+   * most twice. Idempotency-Key required: a retry must not spend a second reopen.
+   */
+  @RequirePermission('kaizen', 'create')
+  @Scope({ param: 'kaizenId', intent: 'write' })
+  @Post(':kaizenId/reopen')
+  @HttpCode(HttpStatus.OK)
+  reopen(
+    @CurrentScope() scope: ScopeContext,
+    @Param('kaizenId', ParseUUIDPipe) kaizenId: string,
+    @Headers(HEADER_IDEMPOTENCY_KEY) idempotencyKey: string | undefined,
+  ): Promise<KaizenDetail> {
+    if (!idempotencyKey) {
+      throw AppError.validation('This request needs an Idempotency-Key header', [
+        { field: HEADER_IDEMPOTENCY_KEY, message: 'Required' },
+      ]);
+    }
+    return this.kaizens.reopen(scope, kaizenId);
+  }
+
+  /**
    * The author deletes their own DRAFT (R-49): soft, it leaves every list. Idempotency-Key
    * required, as for a review: the body carries no id. Already discarded ⇒ 204 all the same.
    */

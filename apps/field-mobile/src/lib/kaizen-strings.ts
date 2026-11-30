@@ -85,6 +85,10 @@ export interface KaizenStrings {
   coordinator: string;
   editResubmit: string;
   continueDraft: string;
+  /** R-94: take a submitted Kaizen back to edit it; `left` is how many edits remain. */
+  reopen: (left: number) => string;
+  reopenHint: string;
+  reopenUsed: string;
   notOnPhone: string;
   keep: string;
   close: string;
@@ -323,6 +327,9 @@ const EN: KaizenStrings = {
   coordinator: 'Coordinator',
   editResubmit: 'Edit & resubmit',
   continueDraft: 'Continue draft',
+  reopen: (left) => `Edit Kaizen (${left} ${left === 1 ? 'edit' : 'edits'} left)`,
+  reopenHint: 'Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.',
+  reopenUsed: 'This Kaizen has been edited twice after submitting. Ask your Coordinator to send it back if it needs more changes.',
   notOnPhone: 'This Kaizen is not on this phone.',
   keep: 'Keep',
   close: 'Close',
@@ -604,6 +611,9 @@ const HI: KaizenStrings = {
   coordinator: 'कोऑर्डिनेटर',
   editResubmit: 'सुधारें और फिर से जमा करें',
   continueDraft: 'मसौदा जारी रखें',
+  reopen: (left) => `काइज़ेन बदलें (${left} बार बाकी)`,
+  reopenHint: 'कोई गलती मिली? उसे सुधारें और फिर से जमा करें। दोबारा जमा करने पर कोऑर्डिनेटर इसे देखेंगे।',
+  reopenUsed: 'यह काइज़ेन जमा करने के बाद दो बार बदला जा चुका है। और बदलाव चाहिए तो कोऑर्डिनेटर से इसे वापस भेजने को कहें।',
   notOnPhone: 'यह काइज़ेन इस फ़ोन पर नहीं है।',
   keep: 'रहने दें',
   close: 'बंद करें',
@@ -885,6 +895,9 @@ const MR: KaizenStrings = {
   coordinator: 'कोऑर्डिनेटर',
   editResubmit: 'दुरुस्त करा आणि पुन्हा सादर करा',
   continueDraft: 'मसुदा पुढे भरा',
+  reopen: (left) => `काइझेन बदला (${left} वेळा बाकी)`,
+  reopenHint: 'काही चूक दिसली? ती दुरुस्त करा आणि पुन्हा सादर करा. पुन्हा सादर केल्यावर कोऑर्डिनेटर ते पाहतील.',
+  reopenUsed: 'हे काइझेन सादर केल्यानंतर दोनदा बदलले आहे. आणखी बदल हवे असल्यास कोऑर्डिनेटरला ते परत पाठवायला सांगा.',
   notOnPhone: 'हे कायझेन या फोनवर नाही.',
   keep: 'राहू द्या',
   close: 'बंद करा',

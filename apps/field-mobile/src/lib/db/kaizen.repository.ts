@@ -343,7 +343,7 @@ export async function discardLocalKaizen(
   now: string = new Date().toISOString(),
 ): Promise<void> {
   const kaizen = await editableKaizen(database, kaizenId);
-  if (kaizen.status !== 'DRAFT') throw new Error('Only a draft can be deleted.');
+  if (kaizen.status !== 'DRAFT' || kaizen.submittedAt) throw new Error('Only a draft never submitted can be deleted.');
 
   const [upsert] = await database
     .select()

@@ -81,7 +81,8 @@ describe('the Kaizen state machine', () => {
       expect(nextStatuses('kaizen', 'REJECTED', role)).toEqual([]);
     }
     expect(nextStatuses('kaizen', 'SUBMITTED', 'COORDINATOR')).toEqual(['APPROVED', 'SENT_BACK', 'REJECTED']);
-    expect(nextStatuses('kaizen', 'SUBMITTED', 'ZONE_LEADER')).toEqual([]);
+    // R-94: the author takes it back to fix it before review (the service caps it at two).
+    expect(nextStatuses('kaizen', 'SUBMITTED', 'ZONE_LEADER')).toEqual(['DRAFT']);
   });
 });
 

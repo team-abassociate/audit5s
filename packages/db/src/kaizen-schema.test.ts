@@ -260,11 +260,12 @@ describe('the state machine', () => {
 
   it('freezes the sheet while it awaits review', async () => {
     await submit(K.kaizen1);
-    const result = await asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
-      app.query(`UPDATE kaizen SET machine = 'Press 5' WHERE id = $1`, [K.kaizen1]),
-    );
-    // The author's policy no longer reaches a SUBMITTED row; the owner's statement meets the trigger.
-    expect(result.rowCount).toBe(0);
+    // R-94: the author's policy reaches a SUBMITTED row (to reopen it); the trigger freezes the sheet.
+    await expect(
+      asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+        app.query(`UPDATE kaizen SET machine = 'Press 5' WHERE id = $1`, [K.kaizen1]),
+      ),
+    ).rejects.toThrow(/cannot be edited/);
     await expect(
       owner.query(`UPDATE kaizen SET machine = 'Press 5' WHERE id = $1`, [K.kaizen1]),
     ).rejects.toThrow(/cannot be edited/);
@@ -289,6 +290,62 @@ describe('the state machine', () => {
     await expect(
       owner.query(`UPDATE kaizen SET benefits = 'more' WHERE id = $1`, [K.kaizen1]),
     ).rejects.toThrow(/does not change again/);
+  });
+
+  describe('the author reopens it before review (R-94)', () => {
+    const reopen = (author = IDS.zoneLeaderA, role = 'ZONE_LEADER') =>
+      asActor(app, author, role, () =>
+        app.query(`UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1 WHERE id = $1`, [K.kaizen1]),
+      );
+    const state = async () =>
+      (await owner.query(`SELECT status, reopen_count FROM kaizen WHERE id = $1`, [K.kaizen1])).rows[0];
+
+    it('takes it back to DRAFT twice, and not a third time', async () => {
+      await submit(K.kaizen1);
+      await reopen();
+      expect(await state()).toMatchObject({ status: 'DRAFT', reopen_count: 1 });
+      await asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+        app.query(`UPDATE kaizen SET machine = 'Press 6' WHERE id = $1`, [K.kaizen1]),
+      );
+      await submit(K.kaizen1);
+      await reopen();
+      await submit(K.kaizen1);
+      expect((await state()).reopen_count).toBe(2);
+      await expect(reopen()).rejects.toThrow(/check constraint/);
+    });
+
+    it('refuses a reopen that does not count, or changes the sheet on the way', async () => {
+      await submit(K.kaizen1);
+      await expect(
+        asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+          app.query(`UPDATE kaizen SET status = 'DRAFT' WHERE id = $1`, [K.kaizen1]),
+        ),
+      ).rejects.toThrow(/not a move/);
+      await expect(
+        asActor(app, IDS.zoneLeaderA, 'ZONE_LEADER', () =>
+          app.query(
+            `UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1, machine = 'X' WHERE id = $1`,
+            [K.kaizen1],
+          ),
+        ),
+      ).rejects.toThrow(/cannot be edited/);
+      await expect(
+        owner.query(`UPDATE kaizen SET reopen_count = 1 WHERE id = $1`, [K.kaizen1]),
+      ).rejects.toThrow(/reopen count moves only/);
+    });
+
+    it('is not open once reviewed, nor to anyone but the author', async () => {
+      await submit(K.kaizen1);
+      // Another leader's UPDATE does not reach the row at all.
+      expect((await reopen(K.leaderTwo)).rowCount).toBe(0);
+      await review(K.kaizen1, 'APPROVED', null);
+      // Reviewed, the author's policy no longer reaches it; the owner's statement meets the trigger.
+      expect((await reopen()).rowCount).toBe(0);
+      await expect(
+        owner.query(`UPDATE kaizen SET status = 'DRAFT', reopen_count = reopen_count + 1 WHERE id = $1`, [K.kaizen1]),
+      ).rejects.toThrow(/does not change again/);
+      expect(await state()).toMatchObject({ status: 'APPROVED', reopen_count: 0 });
+    });
   });
 
   it("refuses another Unit's Coordinator", async () => {

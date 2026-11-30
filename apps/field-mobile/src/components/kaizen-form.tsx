@@ -415,7 +415,8 @@ export function KaizenForm({
 
   // Delete draft sits in the header, in line with the title (owner, 2026-11-29), and asks first.
   // Not over the camera, and taken away with the form, so it never outlives its draft.
-  const isDraft = kaizen.data?.status === 'DRAFT';
+  // R-94: a Kaizen taken back after submitting is a draft again, but it was filed: no Delete.
+  const isDraft = kaizen.data?.status === 'DRAFT' && !kaizen.data.submittedAt;
   const discardRef = useRef(discard);
   discardRef.current = discard;
   useEffect(() => {
