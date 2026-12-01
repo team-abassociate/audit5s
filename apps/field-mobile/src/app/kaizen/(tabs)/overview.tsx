@@ -45,8 +45,10 @@ const CLEAR_SUBMITTED = { submitted: undefined, resubmitted: undefined };
  * one yellow slip only when a review is waiting, the queue, then Top 3 approved by saving.
  */
 export default function KaizenOverview() {
-  const { can } = useSession();
-  return can('kaizen', 'create') && !can('kaizen', 'review') ? <LeaderOverview /> : <CoordinatorOverview />;
+  const { can, scope } = useSession();
+  // R-95: a Consultant who records Kaizens keeps the reader's overview of their Units.
+  const leader = can('kaizen', 'create') && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
+  return leader ? <LeaderOverview /> : <CoordinatorOverview />;
 }
 
 function CoordinatorOverview() {

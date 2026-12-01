@@ -94,7 +94,9 @@ describe('Kaizen permissions', () => {
     expect(grantFor('CONSULTANT', 'kaizen:read')?.resolver).toBe('assigned_units');
     expect(grantFor('COORDINATOR', 'kaizen:review')?.resolver).toBe('own_unit');
     expect(grantFor('ZONE_LEADER', 'kaizen:review')).toBeNull();
-    expect(grantFor('CONSULTANT', 'kaizen:create')).toBeNull();
+    // R-95: a Consultant granted Kaizen files one in a Unit they are assigned to; never reviews.
+    expect(grantFor('CONSULTANT', 'kaizen:create')?.resolver).toBe('assigned_units');
+    expect(grantFor('CONSULTANT', 'kaizen:review')).toBeNull();
     // R-88: anyone in the Unit may record one.
     expect(grantFor('COORDINATOR', 'kaizen:create')?.resolver).toBe('own_unit');
     // R-18, through the rule rather than a cell.

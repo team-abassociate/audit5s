@@ -132,8 +132,11 @@ export function KaizenForm({
   const { sync } = useSync();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
-  // R-85: a Super Admin files a Kaizen under any Zone of any Unit, and picks both.
-  const anyUnit = scope?.role === 'SUPER_ADMIN';
+  // R-85: a Super Admin files a Kaizen under any Zone of any Unit, and picks both. R-95: a
+  // Consultant picks one of the Units they serve. Everyone else has one (M-1).
+  const anyUnit = scope?.role === 'SUPER_ADMIN' || scope?.role === 'CONSULTANT';
+  // Who files for others leaves "idea by" for whoever it was; anyone else's own name is there.
+  const filesForOthers = scope?.role === 'SUPER_ADMIN';
 
   const [id, setId] = useState(kaizenId);
   // Read by `save`, so two saves in one render cannot both see "no draft yet" and make two.
@@ -236,15 +239,15 @@ export function KaizenForm({
         ...textsOf({}),
         implementedOn: istDateKey(new Date()) ?? '',
         // A Super Admin records it for someone else's Zone, so their own name would be wrong.
-        ideaBy: anyUnit ? '' : (user?.fullName ?? ''),
-        implementedBy: anyUnit ? '' : (user?.fullName ?? ''),
+        ideaBy: filesForOthers ? '' : (user?.fullName ?? ''),
+        implementedBy: filesForOthers ? '' : (user?.fullName ?? ''),
       });
     } else if (kaizen.data) {
       setTexts(textsOf(kaizen.data.sheet));
       zoneRef.current = kaizen.data.zoneId || null;
       setZoneId(zoneRef.current);
     }
-  }, [anyUnit, id, kaizen.data, texts, user]);
+  }, [filesForOthers, id, kaizen.data, texts, user]);
 
   // The camera is the whole screen: no tab bar under it (the form is also mounted in a
   // stack, which has none), and the header's arrow closes the camera. Both are put back when
@@ -689,7 +692,8 @@ export function KaizenForm({
         {units.data?.length === 0 ? (
           <>
             <Slip title={t.noUnits} />
-            <Button title={t.newUnit} icon="add" onPress={() => router.push('/manage/new-unit')} />
+            {/* A Consultant serves Units; only a Super Admin makes one. */}
+            {filesForOthers ? <Button title={t.newUnit} icon="add" onPress={() => router.push('/manage/new-unit')} /> : null}
           </>
         ) : null}
       </ScrollView>

@@ -65,10 +65,11 @@ export function validateKaizensSearch(search: Record<string, unknown>): KaizensS
 const PAGE = 100;
 
 export function KaizensPage() {
-  const { can } = useSession();
-  // A Super Admin also records Kaizens (R-85), but reads every Unit's, not just their own.
+  const { can, scope } = useSession();
+  // A Super Admin also records Kaizens (R-85), but reads every Unit's, not just their own;
+  // so does a Consultant who records them (R-95), for the Units they serve.
   const records = can('kaizen', 'create');
-  const author = records && !can('kaizen', 'review');
+  const author = records && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
   const search = useSearch({ strict: false }) as KaizensSearch;
   const navigate = useNavigate();
   const panel = useRoutedPanel('kaizen');
@@ -257,8 +258,10 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
  * queue, then Top 3 approved by saving over the last 30 days. A row opens on the list.
  */
 export function KaizenOverviewPage() {
-  const { can } = useSession();
-  return can('kaizen', 'create') && !can('kaizen', 'review') ? <LeaderOverview /> : <ReviewerOverview />;
+  const { can, scope } = useSession();
+  // R-95: a Consultant who records Kaizens keeps the reader's overview of their Units.
+  const leader = can('kaizen', 'create') && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
+  return leader ? <LeaderOverview /> : <ReviewerOverview />;
 }
 
 /**

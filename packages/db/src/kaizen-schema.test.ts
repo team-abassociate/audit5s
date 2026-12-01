@@ -195,6 +195,24 @@ describe('numbering', () => {
     );
     expect(made.rows[0].status).toBe('DRAFT');
   });
+
+  it('lets a Consultant granted Kaizen author one in a Unit they are assigned to, not another (R-95, 0073)', async () => {
+    const insert = (id: string, unitId: string) =>
+      asActor(app, IDS.consultant, 'CONSULTANT', () =>
+        app.query(
+          `INSERT INTO kaizen (id, unit_id, zone_id, author_user_id, author_name, kaizen_seq, kaizen_no)
+           VALUES ($1, $2, NULL, $3, 'Consultant', 0, '') RETURNING status`,
+          [id, unitId, IDS.consultant],
+        ),
+      );
+    expect((await insert(K.kaizen1, IDS.unitA)).rows[0].status).toBe('DRAFT');
+    // The fixture's Consultant serves both Units: take Unit B away, and it is out of reach.
+    await owner.query(`UPDATE unit_membership SET status = 'REVOKED' WHERE user_id = $1 AND unit_id = $2`, [
+      IDS.consultant,
+      IDS.unitB,
+    ]);
+    await expect(insert(K.kaizen2, IDS.unitB)).rejects.toThrow(/row-level security/);
+  });
 });
 
 describe('who sees which Kaizen', () => {

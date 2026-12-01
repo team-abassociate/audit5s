@@ -3331,3 +3331,19 @@ Kaizen. So:
   so), and cannot be deleted as a draft can.
 - The author's UPDATE policy reaches their SUBMITTED and APPROVED rows (0071, 0072); the trigger
   is what keeps the sheet frozen there, allowing only the move to DRAFT with the count up by one.
+
+## R-95 — A Consultant granted Kaizen may record one
+
+**Settled 2026-12-01; owner.** R-57 already let a Super Admin grant Kaizen to a Consultant, but
+the role could only read Kaizens. Now:
+
+- **A Consultant who holds Kaizen files one in a Unit they serve** (`kaizen:create` under
+  `assigned_units`: the Units of their current audit assignments, the same reach they have for
+  audits and for reading Kaizens). They pick the Unit; the Unit's Coordinator reviews it, as a
+  Zone Leader's. They edit, submit, resubmit and reopen (R-94) their own, as any author.
+- **Who grants it is unchanged (R-57):** a Super Admin gives or removes Kaizen for Coordinators,
+  Consultants and Zone Leaders; a Coordinator ("admin") only for the Zone Leaders of their Unit.
+- **Their screens stay a reader's**, plus New Kaizen: Overview, Kaizens and Analysis of their
+  Units, not a Zone Leader's "My Kaizens".
+- 0073 widens only the insert policy; update, photo and reopen policies follow the author, and
+  0052's RESTRICTIVE policies still require the grant.
