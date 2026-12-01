@@ -49,26 +49,17 @@ export function SavingCalculator({
   const [lines, setLines] = useState<KaizenSavingLine[]>(() => withCost(initial ?? [], initialCost));
   const box = useRef<HTMLDivElement>(null);
   /**
-   * A saving was just added from the picker: where the page was scrolled to, so it stays
-   * there. The new saving goes in above the picker, and the browser's scroll anchoring
-   * otherwise keeps whatever sits below it still on screen and pushes the page down past
-   * the boxes just added.
+   * A saving was just added from the picker at the top: it goes in at the bottom, so the page
+   * brings it into view and puts the cursor in its first box.
    */
-  const held = useRef<{ scroller: Element; top: number } | null>(null);
+  const added = useRef(false);
   useLayoutEffect(() => {
-    const hold = held.current;
-    if (!hold) return;
-    held.current = null;
-    const restore = () => {
-      hold.scroller.scrollTop = hold.top;
-    };
-    restore();
+    if (!added.current) return;
+    added.current = false;
     const editors = box.current?.querySelectorAll<HTMLElement>('[data-saving-line]');
-    editors?.[editors.length - 1]
-      ?.querySelector<HTMLElement>('input, select')
-      ?.focus({ preventScroll: true });
-    // Anchoring may adjust again at the next layout: put it back once more before the paint.
-    requestAnimationFrame(restore);
+    const last = editors?.[editors.length - 1];
+    last?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    last?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
   }, [lines.length]);
 
   if (!open) {
@@ -88,6 +79,31 @@ export function SavingCalculator({
       <p className="text-sm text-ink-2">
         Pick what the Kaizen saved and fill in the numbers. The working is kept with the Kaizen, so the reviewer can see it.
       </p>
+      {lines.length < MAX_LINES ? (
+        // At the top and marked out, so another saving is one step away (owner, 2026-12-01).
+        <div className="border-2 border-ink bg-chip p-3">
+          <Field label={lines.length ? '+ Add another saving' : '+ What did it save?'}>
+            <Select
+              value=""
+              onChange={(event) => {
+                const type = event.target.value as KaizenSavingType;
+                if (!type) return;
+                // The new saving goes in at the bottom, and the page goes to it (above).
+                event.currentTarget.blur();
+                added.current = true;
+                setLines((all) => [...all, newSavingLine(type)]);
+              }}
+            >
+              <option value="">Choose…</option>
+              {KAIZEN_SAVING_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {SAVING_TYPES[type].label}: {SAVING_TYPES[type].title}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      ) : null}
       {lines.map((line, index) => (
         <SavingLineEditor
           key={index}
@@ -96,29 +112,6 @@ export function SavingCalculator({
           onRemove={() => setLines((all) => all.filter((_, i) => i !== index))}
         />
       ))}
-      {lines.length < MAX_LINES ? (
-        <Field label={lines.length ? 'Add another saving' : 'What did it save?'}>
-          <Select
-            value=""
-            onChange={(event) => {
-              const type = event.target.value as KaizenSavingType;
-              if (!type) return;
-              // The new saving goes in above this picker: the page is held where it is (above).
-              event.currentTarget.blur();
-              const scroller = scrollerOf(event.currentTarget);
-              held.current = { scroller, top: scroller.scrollTop };
-              setLines((all) => [...all, newSavingLine(type)]);
-            }}
-          >
-            <option value="">Choose…</option>
-            {KAIZEN_SAVING_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {SAVING_TYPES[type].label}: {SAVING_TYPES[type].title}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      ) : null}
       {summary ? (
         <dl className="grid gap-4 sm:grid-cols-3">
           <div>
@@ -166,15 +159,6 @@ function withCost(lines: readonly KaizenSavingLine[], cost: number | null): Kaiz
   const held = lines.some((line) => Number(line.values.inv) > 0);
   if (held || !cost || !lines[0]) return [...lines];
   return [{ ...lines[0], values: { ...lines[0].values, inv: cost } }, ...lines.slice(1)];
-}
-
-/** The nearest box that scrolls `node`: a panel with its own scroll, else the page. */
-function scrollerOf(node: Element): Element {
-  for (let el = node.parentElement; el; el = el.parentElement) {
-    const { overflowY } = getComputedStyle(el);
-    if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight) return el;
-  }
-  return document.scrollingElement ?? document.documentElement;
 }
 
 function SavingLineEditor({
