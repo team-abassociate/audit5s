@@ -151,6 +151,24 @@ export function SavingCalculator({
   return (
     <View ref={box} collapsable={false} style={styles.calc}>
       <Muted>{t.intro}</Muted>
+      {/* At the top and marked out, so another saving is one tap away rather than at the
+          bottom of every line (owner, 2026-12-01). */}
+      {items.length < MAX_LINES ? (
+        <View style={styles.adder} testID="kaizen-calc-add">
+          <View style={styles.adderHead}>
+            <Icon name="add-circle" color={theme.color.primaryInk} size={22} />
+            <Text style={styles.adderTitle}>{items.length ? t.add : t.type}</Text>
+          </View>
+          <SelectField
+            label={t.addPick}
+            placeholder={t.addPlaceholder}
+            options={KAIZEN_SAVING_TYPES.map((type) => ({ value: type, label: SAVING_TYPES[type].label, detail: SAVING_TYPES[type].title }))}
+            value={null}
+            // the new line opens to be filled; the others fold away
+            onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
+          />
+        </View>
+      ) : null}
       {list}
       {items.map((i) => (
         <SavingLineEditor
@@ -163,15 +181,6 @@ export function SavingCalculator({
           onRemove={() => remove(i.id)}
         />
       ))}
-      {items.length < MAX_LINES ? (
-        <SelectField
-          label={items.length ? t.add : t.type}
-          options={KAIZEN_SAVING_TYPES.map((type) => ({ value: type, label: SAVING_TYPES[type].label, detail: SAVING_TYPES[type].title }))}
-          value={null}
-          // the new line opens to be filled; the others fold away
-          onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
-        />
-      ) : null}
       {summary ? (
         <View style={styles.totals}>
           <View style={styles.total}>
@@ -420,6 +429,16 @@ function SavingLineEditor({
 
 const useStyles = createThemedStyles((theme) => ({
   calc: { gap: theme.space.md },
+  adder: {
+    gap: theme.space.sm,
+    padding: theme.space.md,
+    borderWidth: 2,
+    borderColor: theme.color.primaryInk,
+    borderRadius: theme.radius.panel,
+    backgroundColor: theme.color.secondarySoft,
+  },
+  adderHead: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm },
+  adderTitle: { fontFamily: theme.family.bold, fontSize: theme.font.panel, color: theme.color.ink },
   line: {
     gap: theme.space.sm,
     padding: theme.space.md,

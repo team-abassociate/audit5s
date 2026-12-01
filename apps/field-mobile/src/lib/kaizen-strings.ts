@@ -204,6 +204,9 @@ export interface KaizenStrings {
     type: string;
     add: string;
     remove: string;
+    /** The picker's own label, inside the highlighted "add a saving" box. */
+    addPick: string;
+    addPlaceholder: string;
     missing: string;
     total: string;
     cost: string;
@@ -492,6 +495,8 @@ const EN: KaizenStrings = {
     type: 'What did it save?',
     add: 'Add another saving',
     remove: 'Remove this saving',
+    addPick: 'Type of saving',
+    addPlaceholder: 'Tap to choose: manpower, material, defects…',
     missing: 'Still to fill:',
     total: 'Total annual saving',
     cost: 'Cost of implementation, ₹ (one-time)',
@@ -775,6 +780,8 @@ const HI: KaizenStrings = {
     type: 'किस चीज़ की बचत हुई?',
     add: 'एक और बचत जोड़ें',
     remove: 'यह बचत हटाएँ',
+    addPick: 'बचत का प्रकार',
+    addPlaceholder: 'चुनने के लिए टैप करें: मैनपावर, मटीरियल, दोष…',
     missing: 'अभी भरना है:',
     total: 'कुल वार्षिक बचत',
     cost: 'लागू करने की लागत, ₹ (एक बार)',
@@ -1058,6 +1065,8 @@ const MR: KaizenStrings = {
     type: 'कशाची बचत झाली?',
     add: 'आणखी एक बचत जोडा',
     remove: 'ही बचत काढा',
+    addPick: 'बचतीचा प्रकार',
+    addPlaceholder: 'निवडण्यासाठी टॅप करा: मनुष्यबळ, साहित्य, दोष…',
     missing: 'अजून भरायचे:',
     total: 'एकूण वार्षिक बचत',
     cost: 'अंमलबजावणीचा खर्च, ₹ (एकदाच)',
