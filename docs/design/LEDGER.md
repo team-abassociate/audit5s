@@ -10,14 +10,17 @@ DECISIONS.md R-76). It replaces the Gemba Board in full. Tokens:
 
 1. **Tokens only.** No hex literal, radius, shadow, duration or font name outside the two
    token files. A component asks for a role (`--surface`, `theme.color.primary`), never a value.
-2. **Colour roles.** Maroon `--primary` is the fill for the selected nav item, headline cards
-   and the primary button (white text). Maroon as *text* is `--primary-ink`: links, change
-   figures. Apricot `--secondary` fills the avatar, neutral chart bars and accents on maroon;
-   pale apricot `--secondary-soft` is the soft panel and the sidebar notice card. Everything
-   else is ground, surface, chip, ink, ink-2, muted and the two rules.
+2. **Colour roles (Tidepool cyan, menu on cyan 200).** Orange `--primary` (#FF6704) is the
+   fill for the primary button, the segment pill and progress, always with dark
+   `--on-primary` text. Maroon (#882627) is *text*, `--primary-ink`: links, change figures,
+   past-due. Sand `--secondary` fills the headline score card, the avatar and neutral chart
+   bars; pale sand `--secondary-soft` is the soft panel and the sidebar notice card. The side
+   rail is cyan 200 `--rail` with `--on-rail` text; the chosen item is a cyan 700
+   `--rail-active` pill. Everything else is ground, surface, chip, ink, ink-2, muted and the
+   two rules, all from the cyan scale.
 3. **Four score bands, from `packages/domain` `RATING_BANDS` (90 / 75 / 60).** Outstanding
    green, On Track blue, Improving yellow, Needs Support red. Chips: tint background + band
-   text. Bars: solid band colour. On a maroon card: the light tint. The band **label** is
+   text. Bars: solid band colour. On the sand score card: the light tint. The band **label** is
    shown wherever a score is, so it reads without colour. All-`NA` is `N/A`, excluded, never 0.
 4. **Red is a score colour.** It is not used for anything else that could be read as a score.
    Past-due text is `--primary-ink` plus the words "past due".
@@ -38,16 +41,17 @@ DECISIONS.md R-76). It replaces the Gemba Board in full. Tokens:
 10. **One fact per element.** No middle-dot strings ("Plant 2 · Pune" is two elements). A ▲/▼
     trend appears only where the app already computes that change.
 11. **Controls:** 36–40px tall with 44px hit targets on the web, ≥48dp on the phone. One
-    primary button style (maroon fill, radius 10); secondary is outlined.
+    primary button style (orange fill, dark text, radius 10); secondary is outlined.
 
 ## Themes
 
 Light and dark ship together and every screen is checked in both. The theme follows the
 device setting; the app's manual override (web: the shell's theme switch, `data-theme` on
 `<html>`; phone: Profile → Theme) wins when set. Dark is its own palette, never an inversion:
-maroon stays the fill, maroon-as-text becomes apricot, apricot fills carry `--on-secondary`
-text, pale-apricot panels become `#3A2320` with apricot text, the ink pill inverts, the focus
-ring is apricot and shadows are black. Every dark text/background pair reaches 4.5:1 (3:1
+orange stays the fill, maroon-as-text becomes a light orange (#FF9A5C), sand fills stay sand
+with `--on-secondary` text, pale-sand panels become `#3A3020` with sand text, the rail is
+cyan 800 with a cyan 300 chosen item, the ink pill inverts, the focus ring is cyan 300 and
+shadows are black. Every dark text/background pair reaches 4.5:1 (3:1
 for bars); `apps/field-mobile/src/lib/ledger.test.ts` checks it.
 
 ## Done means
