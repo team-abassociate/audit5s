@@ -79,7 +79,8 @@ body {
   display: block;
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-control);
+  /* Square: a rounded corner clipped the logo's corner arms. */
+  border-radius: 0;
 }
 .gb-brand span {
   font-size: 15px;
