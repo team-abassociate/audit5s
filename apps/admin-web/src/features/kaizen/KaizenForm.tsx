@@ -139,8 +139,9 @@ function Form({ initial }: { initial?: KaizenDetail }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { can, scope } = useSession();
-  // R-85: a Super Admin files a Kaizen in any Unit, and picks it. Everyone else has one (M-1).
-  const anyUnit = scope?.role === 'SUPER_ADMIN';
+  // R-85: a Super Admin files a Kaizen in any Unit, and picks it. R-95: a Consultant picks one
+  // of the Units they serve. Everyone else has one (M-1).
+  const anyUnit = scope?.role === 'SUPER_ADMIN' || scope?.role === 'CONSULTANT';
   const [chosenUnit, setChosenUnit] = useState('');
   const unitId = initial?.unitId ?? (anyUnit ? chosenUnit : (scope?.unitIds[0] ?? ''));
   const units = useQuery({
@@ -244,6 +245,13 @@ function Form({ initial }: { initial?: KaizenDetail }) {
   if (units.isLoading) return <Spinner />;
   const loadError = units.error ?? unitZones.error;
   if (loadError) return <ErrorNotice error={loadError} />;
+  if (scope?.role === 'CONSULTANT' && !initial && (units.data?.data.length ?? 0) === 0) {
+    return (
+      <EmptyState title="No Unit to file in.">
+        A Kaizen belongs to a Unit you serve. Ask the Super Admin to assign you to one.
+      </EmptyState>
+    );
+  }
   if (anyUnit && !initial && (units.data?.data.length ?? 0) === 0) {
     return (
       <EmptyState

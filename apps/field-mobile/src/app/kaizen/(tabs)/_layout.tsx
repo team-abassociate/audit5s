@@ -21,8 +21,9 @@ export default function KaizenTabsLayout() {
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
   const author = can('kaizen', 'create');
-  // R-85, R-88: a Super Admin and a Coordinator record Kaizens too, and still read the analysis.
-  const reader = !author || can('kaizen', 'review');
+  // R-85, R-88, R-95: a Super Admin, a Coordinator and a Consultant record Kaizens too, and
+  // still read their Units' Kaizens and the analysis.
+  const reader = !author || can('kaizen', 'review') || scope?.role === 'CONSULTANT';
   const shownTo = (show: boolean) => (show ? {} : { href: null });
   return (
     <Tabs
@@ -45,7 +46,7 @@ export default function KaizenTabsLayout() {
     >
       <Tabs.Screen name="overview" options={{ title: t.overview, tabBarIcon: tabIcon('overview') }} />
       <Tabs.Screen name="new" options={{ title: t.newKaizen, tabBarIcon: tabIcon('newKaizen'), ...shownTo(author) }} />
-      <Tabs.Screen name="history" options={{ title: t.history, tabBarIcon: tabIcon('history'), ...shownTo(author && scope?.role !== 'COORDINATOR') }} />
+      <Tabs.Screen name="history" options={{ title: t.history, tabBarIcon: tabIcon('history'), ...shownTo(author && scope?.role !== 'COORDINATOR' && scope?.role !== 'CONSULTANT') }} />
       <Tabs.Screen name="kaizens" options={{ title: t.kaizens, tabBarIcon: tabIcon('kaizens'), ...shownTo(reader) }} />
       <Tabs.Screen name="my-unit" options={{ title: t.myUnit, tabBarIcon: tabIcon('units'), ...shownTo(scope?.role === 'COORDINATOR') }} />
       <Tabs.Screen name="analysis" options={{ title: t.analysis, tabBarIcon: tabIcon('analysis'), ...shownTo(reader) }} />

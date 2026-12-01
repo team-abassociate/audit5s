@@ -339,11 +339,12 @@ export const CORRECTIVE_ACTION_TRANSITIONS: readonly Transition<CorrectiveAction
  */
 export const KAIZEN_TRANSITIONS: readonly Transition<KaizenStatus>[] = [
   // R-88: a Coordinator records one too. The service approves theirs on submit: no one reviews it.
-  { from: 'DRAFT', to: 'SUBMITTED', actors: ['ZONE_LEADER', 'COORDINATOR'], guards: ['kaizen_sheet_complete'] },
+  // R-95: a Consultant granted Kaizen files one too, in a Unit they are assigned to.
+  { from: 'DRAFT', to: 'SUBMITTED', actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'], guards: ['kaizen_sheet_complete'] },
   {
     from: 'SENT_BACK',
     to: 'SUBMITTED',
-    actors: ['ZONE_LEADER', 'COORDINATOR'],
+    actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'],
     guards: ['kaizen_sheet_complete'],
     note: 'Edit & resubmit',
   },
@@ -353,8 +354,8 @@ export const KAIZEN_TRANSITIONS: readonly Transition<KaizenStatus>[] = [
   // R-94: the author takes it back to fix it, awaiting review or approved, at most
   // KAIZEN_MAX_REOPENS times in all. A Coordinator's own is approved on submit, so only an
   // approved one is theirs to reopen; resubmitted, it is approved again.
-  { from: 'SUBMITTED', to: 'DRAFT', actors: ['ZONE_LEADER'], note: 'Author reopens to edit' },
-  { from: 'APPROVED', to: 'DRAFT', actors: ['ZONE_LEADER', 'COORDINATOR'], note: 'Author reopens to edit; reviewed again' },
+  { from: 'SUBMITTED', to: 'DRAFT', actors: ['ZONE_LEADER', 'CONSULTANT'], note: 'Author reopens to edit' },
+  { from: 'APPROVED', to: 'DRAFT', actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'], note: 'Author reopens to edit; reviewed again' },
 ];
 
 const TABLES = {

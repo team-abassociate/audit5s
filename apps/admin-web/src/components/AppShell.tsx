@@ -145,10 +145,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   });
   const kaizen = pathname === '/kaizen' || pathname.startsWith('/kaizen/');
   // R-88: a Coordinator records Kaizens and still reviews: the Super Admin's Kaizen items only.
+  // R-95: so does a Consultant who records them; their reading of their Units stays.
   const kaizenNav =
     scope?.role === 'SUPER_ADMIN'
       ? KAIZEN_ADMIN_NAV
-      : can('kaizen', 'create') && can('kaizen', 'review')
+      : can('kaizen', 'create') && (can('kaizen', 'review') || scope?.role === 'CONSULTANT')
         ? KAIZEN_ADMIN_NAV.filter((item) => item.group === 1)
         : can('kaizen', 'create')
           ? KAIZEN_AUTHOR_NAV

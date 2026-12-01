@@ -231,10 +231,12 @@ describe('authorization: who reaches what (PART 6, owner 2026-10-07)', () => {
     expect((widened.body as Page<Kaizen>).data).toEqual([]);
   });
 
-  it('a Zone Leader, Coordinator or Super Admin creates, and only in their own Unit', async () => {
+  it('a Zone Leader, Coordinator, Consultant or Super Admin creates, and only in their own Unit', async () => {
     expect((await create(world.actors.COORDINATOR)).status).toBe(201);
     expect((await create(world.actors.COORDINATOR, {}, world.zoneB)).status).toBe(404);
-    expect((await create(world.actors.CONSULTANT)).status).toBe(403);
+    // R-95: a Consultant granted Kaizen files in a Unit they are assigned to (Unit A), not another.
+    expect((await create(world.actors.CONSULTANT)).status).toBe(201);
+    expect((await create(world.actors.CONSULTANT, {}, world.zoneB)).status).toBe(404);
     expect((await create(world.actors.ZONE_LEADER, {}, world.zoneB)).status).toBe(404);
     expect((await create(world.actors.SUPER_ADMIN, {}, world.zoneB)).status).toBe(201);
   });
@@ -242,15 +244,13 @@ describe('authorization: who reaches what (PART 6, owner 2026-10-07)', () => {
   it('only the author edits, submits or adds a photo; anyone else reads it as absent', async () => {
     const kaizen = await draft(world.actors.ZONE_LEADER);
     // R-88: a Coordinator holds `kaizen:create` now, so is refused as a non-author, like a Super Admin.
-    for (const actor of [otherLeader, world.outOfScopeActor, world.actors.SUPER_ADMIN, world.actors.COORDINATOR]) {
+    // R-95: a Consultant holds `kaizen:create` now too, so is refused as a non-author.
+    for (const actor of [otherLeader, world.outOfScopeActor, world.actors.SUPER_ADMIN, world.actors.COORDINATOR, world.actors.CONSULTANT]) {
       const token = as(actor);
       expect((await world.request('PATCH', `${base}/${kaizen.id}`, { token, body: { machine: 'X' } })).status).toBe(404);
       expect((await submit(actor, kaizen.id)).status).toBe(404);
       expect((await photoIntent(actor, kaizen.id)).status).toBe(404);
     }
-    const consultant = as(world.actors.CONSULTANT);
-    expect((await world.request('PATCH', `${base}/${kaizen.id}`, { token: consultant, body: { machine: 'X' } })).status).toBe(403);
-    expect((await submit(world.actors.CONSULTANT, kaizen.id)).status).toBe(403);
     // Nobody's attempt changed it.
     const after = await world.request('GET', `${base}/${kaizen.id}`, { token: as(world.actors.ZONE_LEADER) });
     expect((after.body as KaizenDetail).machine).toBe(kaizen.machine);
@@ -708,7 +708,7 @@ describe('discarding a draft (R-49, owner 2026-10-10)', () => {
     const kaizen = await draft(world.actors.ZONE_LEADER);
     expect((await discard(otherLeader, kaizen.id)).status).toBe(404);
     expect((await discard(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
-    expect((await discard(world.actors.CONSULTANT, kaizen.id)).status).toBe(403);
+    expect((await discard(world.actors.CONSULTANT, kaizen.id)).status).toBe(404);
 
     const sent = await submitted(world.actors.ZONE_LEADER);
     expect((await discard(world.actors.ZONE_LEADER, sent.id)).status).toBe(409);
@@ -1087,7 +1087,7 @@ describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-
     const kaizen = await submitted(world.actors.ZONE_LEADER);
     expect((await reopen(otherLeader, kaizen.id)).status).toBe(404);
     expect((await reopen(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
-    expect((await reopen(world.actors.CONSULTANT, kaizen.id)).status).toBe(403);
+    expect((await reopen(world.actors.CONSULTANT, kaizen.id)).status).toBe(404);
 
     const still = await draft(world.actors.ZONE_LEADER);
     expect((await reopen(world.actors.ZONE_LEADER, still.id)).status).toBe(409);
@@ -1096,5 +1096,33 @@ describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-
       (await review(world.actors.COORDINATOR, kaizen.id, { decision: 'REJECTED', comment: 'Not a Kaizen' })).status,
     ).toBe(200);
     expect((await reopen(world.actors.ZONE_LEADER, kaizen.id)).status).toBe(409);
+  });
+});
+
+describe('a Consultant granted Kaizen records one (R-95, owner 2026-12-01)', () => {
+  it('files, submits and has it reviewed by the Unit\'s Coordinator, like a Zone Leader', async () => {
+    const consultant = world.actors.CONSULTANT;
+    const kaizen = await draft(consultant);
+    expect(kaizen.unitId).toBe(world.unitA);
+    expect((await submit(consultant, kaizen.id)).status).toBe(200);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    const read = await world.request('GET', `${base}/${kaizen.id}`, { token: as(consultant) });
+    expect((read.body as KaizenDetail).status).toBe('APPROVED');
+  });
+
+  it('only with Kaizen access, which a Super Admin gives and a Coordinator cannot', async () => {
+    const consultant = world.actors.CONSULTANT;
+    const patch = (actor: TestActor, kaizenAccess: boolean) =>
+      world.request('PATCH', `/api/v1/users/${consultant.userId}`, { token: as(actor), body: { kaizenAccess } });
+    try {
+      expect((await patch(world.actors.SUPER_ADMIN, false)).status).toBe(200);
+      expect((await create(consultant)).status).toBe(403);
+      // A Coordinator manages Zone Leaders only: a Consultant is not theirs to give it to.
+      expect([403, 404, 422]).toContain((await patch(world.actors.COORDINATOR, true)).status);
+      expect((await patch(world.actors.SUPER_ADMIN, true)).status).toBe(200);
+      expect((await create(consultant)).status).toBe(201);
+    } finally {
+      await world.owner.query('UPDATE "user" SET kaizen_access = true WHERE id = $1', [consultant.userId]);
+    }
   });
 });

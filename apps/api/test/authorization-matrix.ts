@@ -1602,8 +1602,14 @@ export const ENDPOINT_MATRIX: EndpointExpectation[] = [
   {
     method: 'POST',
     path: '/api/v1/kaizens',
-    description: 'kaizen:create — a DRAFT, idempotent on the device-minted id; numbered by the database',
-    expected: { SUPER_ADMIN: { inScope: CREATED }, ZONE_LEADER: { inScope: CREATED, outOfScope: NOT_FOUND } },
+    description:
+      'kaizen:create — a DRAFT, idempotent on the device-minted id; numbered by the database. ' +
+      'R-95: a Consultant granted Kaizen files in a Unit they are assigned to',
+    expected: {
+      SUPER_ADMIN: { inScope: CREATED },
+      ZONE_LEADER: { inScope: CREATED, outOfScope: NOT_FOUND },
+      CONSULTANT: { inScope: CREATED, outOfScope: NOT_FOUND },
+    },
     coveredBy: 'kaizens.e2e.test.ts',
   },
   {
