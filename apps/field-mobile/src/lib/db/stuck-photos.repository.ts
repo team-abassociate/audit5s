@@ -97,3 +97,81 @@ export async function removeStuckPhoto(
     await database.update(localKaizenPhotos).set({ deletedAt: now }).where(eq(localKaizenPhotos.id, photo.entityId));
   }
 }
+
+/**
+ * Every other item the server refused and the phone stopped sending (`DEAD_LETTER`): what it
+ * is, where, and the server's reason. The red bar said "N items need attention" and nothing
+ * else, so nobody could tell which (owner, 2026-12-03).
+ */
+export interface StuckItem {
+  outboxId: string;
+  /** What it is, in words: "Zone answers", "Kaizen K-12", "Audit". */
+  what: string;
+  /** Where: the Zone's name, when the phone knows it. */
+  place: string | null;
+  createdAt: string;
+  reason: string | null;
+}
+
+const ITEM_WORDS: Record<string, string> = {
+  audit: 'Audit',
+  audit_zone: 'Zone of an audit',
+  question_response: 'Answer in an audit',
+  corrective_action_submission: 'Corrective action response',
+  kaizen: 'Kaizen',
+  kaizen_submission: 'Kaizen submission',
+};
+
+export async function listStuckItems(database: LocalDatabase): Promise<StuckItem[]> {
+  const rows = await database.select().from(outbox).where(eq(outbox.state, 'DEAD_LETTER'));
+  const items: StuckItem[] = [];
+  for (const row of rows) {
+    // Photos are listed above, once each.
+    if ((PHOTO_ENTITIES as readonly string[]).includes(row.entityType)) continue;
+    const payload = safeJson(row.payload);
+    let what = ITEM_WORDS[row.entityType] ?? 'Item';
+    let place: string | null = null;
+    const zoneId =
+      row.entityType === 'audit_zone' ? row.entityId : typeof payload.auditZoneId === 'string' ? payload.auditZoneId : null;
+    if (zoneId) {
+      const [zone] = await database
+        .select({ name: localAuditZones.zoneNameSnapshot })
+        .from(localAuditZones)
+        .where(eq(localAuditZones.id, zoneId));
+      place = zone?.name ?? null;
+    }
+    const kaizenId =
+      row.entityType === 'kaizen' ? row.entityId : typeof payload.kaizenId === 'string' ? payload.kaizenId : null;
+    if (kaizenId) {
+      const [kaizen] = await database
+        .select({ kaizenNo: localKaizens.kaizenNo, zone: localKaizens.zoneName })
+        .from(localKaizens)
+        .where(eq(localKaizens.id, kaizenId));
+      if (kaizen?.kaizenNo) what = `${what} ${kaizen.kaizenNo}`;
+      place = kaizen?.zone || place;
+    }
+    items.push({ outboxId: row.id, what, place, createdAt: row.createdAt, reason: row.lastError });
+  }
+  return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * The person set a stuck item aside: the phone stops showing and sending it. Settled, not
+ * deleted, with the reason, as a held item is (§9.3); the server's own copy of the refusal
+ * stays in Sync Health.
+ */
+export async function setAsideStuckItem(database: LocalDatabase, outboxId: string): Promise<void> {
+  await database
+    .update(outbox)
+    .set({ state: 'SYNCED', lastError: 'Set aside on this phone by its owner after the server refused it' })
+    .where(and(eq(outbox.id, outboxId), eq(outbox.state, 'DEAD_LETTER')));
+}
+
+function safeJson(text: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}

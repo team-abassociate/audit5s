@@ -5,7 +5,7 @@ import { addLocalKaizenPhoto, createLocalKaizen, getLocalKaizen } from './kaizen
 import { createLocalDatabase, migrateLocalDatabase, type LocalDatabase } from './local-database';
 import { createNodeExecutor } from './node-executor';
 import { outbox } from './schema';
-import { listStuckPhotos, removeStuckPhoto } from './stuck-photos.repository';
+import { listStuckItems, listStuckPhotos, removeStuckPhoto, setAsideStuckItem } from './stuck-photos.repository';
 import { FIXTURE_UNIT, FIXTURE_ZONE_A } from './test-fixtures';
 
 /** Photos whose upload stopped: told with their reason, and removable by their owner (owner, 2026-11-30). */
@@ -72,5 +72,25 @@ describe('stuck photos', () => {
     expect((await getLocalKaizen(database, kaizenId))!.before).toBeNull();
     const rows = await database.select().from(outbox).where(eq(outbox.entityId, photoId));
     expect(rows.every((row) => row.state === 'SYNCED' && /Removed from this phone/.test(row.lastError ?? ''))).toBe(true);
+  });
+});
+
+describe('other items the server refused (owner, 2026-12-03: "2 items need attention" said not which)', () => {
+  it('lists each with what it is and why, leaves photos to their own list, and sets one aside', async () => {
+    await stuckKaizenPhoto();
+    const [kaizenRow] = (await database.select().from(outbox)).filter((row) => row.entityType === 'kaizen');
+    expect(kaizenRow).toBeTruthy();
+    await database
+      .update(outbox)
+      .set({ state: 'DEAD_LETTER', lastError: 'This audit was cancelled' })
+      .where(eq(outbox.id, kaizenRow!.id));
+
+    const items = await listStuckItems(database);
+    expect(items).toEqual([
+      expect.objectContaining({ outboxId: kaizenRow!.id, what: 'Kaizen', place: 'Press Shop', reason: 'This audit was cancelled' }),
+    ]);
+
+    await setAsideStuckItem(database, kaizenRow!.id);
+    expect(await listStuckItems(database)).toEqual([]);
   });
 });

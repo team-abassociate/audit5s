@@ -89,8 +89,8 @@ export function SyncStatusBar() {
           accessible
           accessibilityLiveRegion="polite"
           accessibilityLabel={detail ? `${label}. ${detail}` : label}
-          // Stuck photos: the bar opens the list of which and why.
-          {...(data.deadLetteredPhotos > 0
+          // Stuck photos or items: the bar opens the list of which and why.
+          {...(data.deadLettered > 0
             ? { accessibilityRole: 'button' as const, onPress: () => router.push('/sync-issues') }
             : {})}
         >
@@ -248,7 +248,7 @@ function describe(status: {
     return `${n} photo${n === 1 ? '' : 's'} not uploaded — tap to see why`;
   }
   if (status.deadLettered > 0) {
-    return `${status.deadLettered} item${status.deadLettered === 1 ? '' : 's'} need attention`;
+    return `${status.deadLettered} item${status.deadLettered === 1 ? '' : 's'} need attention — tap to see which`;
   }
   if (status.dot === 'syncing') return 'Syncing…';
   if (status.pendingItems === 0) return 'All synced';

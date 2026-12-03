@@ -358,7 +358,14 @@ export class SyncBatchService {
     // held, not refused: the phone settles the Zone and its photos with it. REJECTED left
     // them dead-lettered, and "Retry upload" refused them the same way for ever ("4 photos
     // could not be uploaded", staging 2026-11-26).
-    if (code === 'ZONE_LOCKED_BY_ANOTHER_AUDIT') {
+    //
+    // Likewise a 5S change to an audit that was cancelled, or had moved on to another stage,
+    // while the phone still held it: sending it again is refused the same way for ever.
+    // REJECTED dead-lettered it as "N items need attention", with no way to see which or
+    // to clear it (staging 2026-12-03: "This audit was cancelled", "already moved on").
+    // Held, the phone settles it; the copy stays here for a Super Admin, as any held item.
+    const overtaken = code === 'INVALID_STATE_TRANSITION' && OVERTAKEN_BY_AUDIT.has(item.entityType);
+    if (code === 'ZONE_LOCKED_BY_ANOTHER_AUDIT' || overtaken) {
       return { ...base, status: 'CONFLICT', reason: 'VALIDATION_FAILED', conflictId, resolution: 'QUARANTINED' };
     }
 
@@ -772,6 +779,13 @@ export class SyncBatchService {
  * A code that is not here is not a conflict: it is a malformed payload, and it lands in
  * the quarantine as `VALIDATION_FAILED` rather than being silently retried forever.
  */
+/**
+ * The 5S items an audit's own stage can overtake: refused as INVALID_STATE_TRANSITION once it
+ * was cancelled or moved on, they are held rather than refused (`classifyFailure`). Kaizen
+ * and corrective-action items are not here: each has its own answer above or on the phone.
+ */
+const OVERTAKEN_BY_AUDIT = new Set<string>(['audit', 'audit_zone', 'question_response', 'evidence']);
+
 const QUARANTINE_REASONS: Record<string, SyncConflictReason> = {
   AUDIT_ALREADY_COMPLETED: 'AUDIT_ALREADY_COMPLETED',
   DEVICE_NOT_OWNER: 'DEVICE_NOT_OWNER',

@@ -229,6 +229,13 @@ export async function recoverStaleWork(
  */
 async function settleHeldZonePhotos(database: LocalDatabase): Promise<void> {
   for (const row of await itemsInState(database, 'DEAD_LETTER')) {
+    // A 5S change the server refused because its audit was cancelled or had moved on, before
+    // the server learned to hold such items (staging, 2026-12-03): "N items need attention",
+    // and Retry refused them the same way. Settled like a held item, its reason kept.
+    if (OVERTAKEN_ENTITIES.has(row.entityType) && row.lastError !== null && OVERTAKEN.test(row.lastError)) {
+      await markSettled(database, row.id, `Held for review: ${row.lastError}`);
+      continue;
+    }
     if (row.entityType !== 'evidence') continue;
     const [photo] = await evidenceById(database, row.entityId);
     if (!photo) continue;
@@ -252,6 +259,14 @@ async function settleHeldZonePhotos(database: LocalDatabase): Promise<void> {
  * photos, with Retry the only way out, and Retry is refused the same way.
  */
 const AUDIT_CANCELLED = /audit was cancelled/i;
+
+/**
+ * The server's two refusals of a 5S change its audit had overtaken: cancelled, or moved on to
+ * another stage (`held-item-detail.ts`, INVALID_STATE_TRANSITION). Never accepted on a retry.
+ * A photo has its own branch, kept with its own note.
+ */
+const OVERTAKEN = /audit was cancelled|already moved on to another stage/i;
+const OVERTAKEN_ENTITIES = new Set<string>(['audit', 'audit_zone', 'question_response']);
 const CANCELLED_NOTE = 'Not uploaded: its audit was cancelled';
 
 function isAuditCancelled(error: unknown): boolean {

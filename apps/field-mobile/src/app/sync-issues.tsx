@@ -5,13 +5,21 @@ import { formatDateTime } from '@audit5s/domain';
 import { Button, Card, ConfirmAction, Data, EmptyState, Label, Muted, Screen } from '../components/ui';
 import { useRetrySync } from '../components/sync-status-bar';
 import { useLocalDatabase } from '../lib/db/provider';
-import { listStuckPhotos, removeStuckPhoto, type StuckPhoto } from '../lib/db/stuck-photos.repository';
+import {
+  listStuckItems,
+  listStuckPhotos,
+  removeStuckPhoto,
+  setAsideStuckItem,
+  type StuckPhoto,
+} from '../lib/db/stuck-photos.repository';
 import { createThemedStyles } from '../lib/theme';
 
 /**
- * Photos not uploaded: each photo whose automatic upload stopped, where it was taken and the
- * server's reason, with Retry for all and Remove for one (owner, 2026-11-30). Opened from the
- * "could not be uploaded" popup and from the red sync bar.
+ * Not synced: each photo whose automatic upload stopped, where it was taken and the server's
+ * reason, with Retry for all and Remove for one (owner, 2026-11-30); and each other item the
+ * server refused, what and where it is and why, with Set aside for one (owner, 2026-12-03:
+ * "2 items need attention" never said which). Opened from the "could not be uploaded" popup
+ * and from the red sync bar.
  */
 export default function SyncIssuesScreen() {
   const styles = useStyles();
@@ -28,14 +36,59 @@ export default function SyncIssuesScreen() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['local'] }),
   });
 
+  const others = useQuery({
+    queryKey: ['local', 'stuck-items'],
+    queryFn: () => listStuckItems(database),
+    refetchInterval: 5_000,
+  });
+  const setAside = useMutation({
+    mutationFn: (outboxId: string) => setAsideStuckItem(database, outboxId),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['local'] }),
+  });
+
   const photos = stuck.data ?? [];
+  const items = others.data ?? [];
   return (
     <Screen>
-      <Stack.Screen options={{ title: 'Photos not uploaded' }} />
+      <Stack.Screen options={{ title: photos.length || !items.length ? 'Photos not uploaded' : 'Not synced' }} />
       <ScrollView contentContainerStyle={styles.content}>
-        {stuck.isLoading ? null : photos.length === 0 ? (
-          <EmptyState title="Every photo is uploaded" detail="Nothing is waiting on this phone." />
-        ) : (
+        {stuck.isLoading || others.isLoading ? null : photos.length === 0 && items.length === 0 ? (
+          <EmptyState title="Everything is synced" detail="Nothing is waiting on this phone." />
+        ) : null}
+        {items.length ? (
+          <>
+            <Label>{`${items.length} item${items.length === 1 ? '' : 's'} the server did not accept`}</Label>
+            <Muted>
+              The server refused these, so this phone stopped sending them. Tap Retry if the reason
+              may have changed. If it will not (the audit was cancelled, for example), set the item
+              aside: the phone stops sending it, and the server keeps its copy for review.
+            </Muted>
+            <Button
+              testID="stuck-items-retry"
+              icon="sync"
+              title={retry.isPending ? 'Retrying…' : 'Retry'}
+              busy={retry.isPending}
+              onPress={() => retry.mutate()}
+            />
+            {items.map((item) => (
+              <Card key={item.outboxId}>
+                <Label>{item.place ? `${item.what} · ${item.place}` : item.what}</Label>
+                <Data>{`Saved ${formatDateTime(item.createdAt)}`}</Data>
+                <Text style={styles.reason}>{`Why: ${item.reason ?? 'no reason was given'}`}</Text>
+                <ConfirmAction
+                  compact
+                  title="Set aside"
+                  icon="delete"
+                  question="This change did not reach the server, and this phone will stop sending it. Set it aside?"
+                  confirmLabel="Set aside"
+                  busy={setAside.isPending}
+                  onConfirm={() => setAside.mutate(item.outboxId)}
+                />
+              </Card>
+            ))}
+          </>
+        ) : null}
+        {photos.length === 0 ? null : (
           <>
             <Muted>
               These photos are safe on this phone, but the automatic uploads have stopped. Check the

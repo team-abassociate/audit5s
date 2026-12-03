@@ -1003,3 +1003,47 @@ describe('a photo of an audit that was cancelled (staging 2026-12-03)', () => {
     expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
   });
 });
+
+describe('a 5S change its audit overtook, stuck before the server held such items (staging 2026-12-03)', () => {
+  const accepted = {
+    pushBatch: async (request: SyncBatchRequest) => ({
+      batchId: request.batchId,
+      serverTime: new Date().toISOString(),
+      replayed: false,
+      results: request.items.map((item) => ({ outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const })),
+    }),
+  } as unknown as SyncTransport;
+
+  async function stuckWith(lastError: string) {
+    await auditWithZone();
+    const rows = (await database.select().from(outbox)).filter((row) => row.entityType === 'audit' || row.entityType === 'audit_zone');
+    for (const row of rows) await markDeadLetter(database, row.id, { attempts: 8, lastError });
+    return rows.length;
+  }
+
+  it('is settled on the next sync, its reason kept, rather than "items need attention"', async () => {
+    expect(await stuckWith('This audit was cancelled')).toBeGreaterThan(0);
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(0);
+    const zone = (await database.select().from(outbox)).find((row) => row.entityType === 'audit_zone');
+    expect(zone?.lastError).toBe('Held for review: This audit was cancelled');
+  });
+
+  it('settles one that had moved on to another stage too', async () => {
+    await stuckWith('This had already moved on to another stage when it arrived, so the change no longer applied.');
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(0);
+  });
+
+  it('leaves any other refusal in front of the auditor', async () => {
+    const n = await stuckWith('The server does not accept this item in the form the device sent it.');
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(n);
+  });
+});

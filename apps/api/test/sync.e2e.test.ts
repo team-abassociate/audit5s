@@ -374,6 +374,32 @@ describe('§9.3 — per-item results', () => {
     expect(rows[0].n).toBe(1);
   });
 
+  it('holds a change to an audit cancelled meanwhile, so the phone does not dead-letter it (staging 2026-12-03)', async () => {
+    const { auditId, auditZoneId, zoneId } = await startedAudit();
+    const cancelled = await world.request('POST', `${base}/audits/${auditId}/cancel`, {
+      token: world.actors.SUPER_ADMIN.accessToken,
+      body: { reason: 'Plant shutdown' },
+    });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+
+    const response = await push([
+      {
+        outboxId: randomUUID(),
+        entityType: 'audit_zone',
+        entityId: auditZoneId,
+        operation: 'upsert',
+        payload: { auditId, zoneId, sequenceNo: 1, checklistVersionId: versionId },
+      },
+    ]);
+
+    expect(response.results[0], JSON.stringify(response.results)).toMatchObject({
+      status: 'CONFLICT',
+      resolution: 'QUARANTINED',
+    });
+    const { rows } = await world.owner.query(`SELECT detail FROM sync_conflict WHERE entity_id = $1`, [auditZoneId]);
+    expect(rows.map((row) => row.detail)).toHaveLength(1);
+  });
+
   it('answers RETRY_AFTER_PARENT for a child whose parent is not there yet', async () => {
     const orphanZoneId = randomUUID();
 
