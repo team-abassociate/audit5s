@@ -33,7 +33,7 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE' || true
           cd /opt/audit5s-staging
-          q() { echo "== $1"; docker compose -f compose.yml --env-file .env exec -T postgres psql -U postgres -d audit5s -A -F ' | ' -c "BEGIN READ ONLY; $2; ROLLBACK;" 2>&1 | grep -v '^BEGIN$\|^ROLLBACK$'; }
+          q() { echo "== $1"; docker compose -f compose.yml --env-file .env exec -T postgres psql -U postgres -d audit5s -A -F ' | ' -c "BEGIN READ ONLY; $2; ROLLBACK;" </dev/null 2>&1 | grep -v '^BEGIN$\|^ROLLBACK$'; }
           q "kaizens created per day, by status (discarded counted)" "select date(k.created_at) d, k.status, count(*) n, count(k.discarded_at) discarded, count(p.kaizen_id) with_photos from kaizen k left join (select distinct kaizen_id from kaizen_photo) p on p.kaizen_id=k.id where k.created_at > now() - interval '10 days' group by 1,2 order by 1,2"
           q "kaizen photos per day" "select date(created_at) d, count(*) n, count(uploaded_at) uploaded, count(deleted_at) deleted from kaizen_photo where created_at > now() - interval '10 days' group by 1 order by 1"
           q "audit photos per day" "select date(created_at) d, sync_state, count(*) from evidence where created_at > now() - interval '10 days' group by 1,2 order by 1,2"
@@ -41,7 +41,7 @@ jobs:
           q "activity per day (audit log)" "select date(occurred_at) d, action, count(*) from audit_log where occurred_at > now() - interval '5 days' and (action ilike '%kaizen%' or action ilike '%evidence%' or action ilike '%photo%' or action ilike '%login%') group by 1,2 order by 1,2"
           q "sync conflicts, last 10 days" "select date(created_at) d, entity_type, reason, count(*) from sync_conflict where created_at > now() - interval '10 days' group by 1,2,3 order by 1"
           echo "== api errors since the last restart"
-          docker compose -f compose.yml --env-file .env logs --no-color api 2>&1 | grep -E '"level":"(error|warn)"' | tail -40 | cut -c1-600
+          docker compose -f compose.yml --env-file .env logs --no-color api </dev/null 2>&1 | grep -E '"level":"(error|warn)"' | tail -40 | cut -c1-600
           REMOTE
       - name: Stop here on purpose (nothing deployed)
         run: exit 1
