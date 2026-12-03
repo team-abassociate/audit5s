@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingCalc, type KaizenSavingLine, type KaizenSavingType } from '@audit5s/contracts';
 import {
   SAVING_SECS,
@@ -71,6 +71,13 @@ export function SavingCalculator({
   }
 
   const summary = savingSummary(lines);
+  const canAdd = lines.length < MAX_LINES;
+  /** The new saving goes in at the bottom, and the page goes to it (above). */
+  const add = (type: KaizenSavingType) => {
+    added.current = true;
+    setLines((all) => [...all, newSavingLine(type)]);
+  };
+  const names = lineNames(lines);
   const setValue = (index: number, values: KaizenSavingLine['values']) =>
     setLines((all) => all.map((line, i) => (i === index ? { ...line, values: { ...line.values, ...values } } : line)));
 
@@ -79,28 +86,11 @@ export function SavingCalculator({
       <p className="text-sm text-ink-2">
         Pick what the Kaizen saved and fill in the numbers. The working is kept with the Kaizen, so the reviewer can see it.
       </p>
-      {lines.length < MAX_LINES ? (
+      {canAdd ? (
         // At the top and marked out, so another saving is one step away (owner, 2026-12-01).
         <div className="border-2 border-ink bg-chip p-3">
           <Field label={lines.length ? '+ Add another saving' : '+ What did it save?'}>
-            <Select
-              value=""
-              onChange={(event) => {
-                const type = event.target.value as KaizenSavingType;
-                if (!type) return;
-                // The new saving goes in at the bottom, and the page goes to it (above).
-                event.currentTarget.blur();
-                added.current = true;
-                setLines((all) => [...all, newSavingLine(type)]);
-              }}
-            >
-              <option value="">Choose…</option>
-              {KAIZEN_SAVING_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {SAVING_TYPES[type].label}: {SAVING_TYPES[type].title}
-                </option>
-              ))}
-            </Select>
+            <AddSaving onAdd={add} />
           </Field>
         </div>
       ) : null}
@@ -108,14 +98,40 @@ export function SavingCalculator({
         <SavingLineEditor
           key={index}
           line={line}
+          // Also just above the last saving's type, as on the phone: the box at the top is out
+          // of view by then, and one Kaizen often saves in more than one way (owner, 2026-12-03).
+          adder={canAdd && index === lines.length - 1 ? <AddSaving onAdd={add} label="+ Add another saving" /> : null}
           onChange={(values) => setValue(index, values)}
           onRemove={() => setLines((all) => all.filter((_, i) => i !== index))}
         />
       ))}
+      {summary && lines.length > 1 ? (
+        // Each saving's share, then their sum: the figures the total is made of.
+        <table className="w-full border border-rule-soft text-sm">
+          <thead className="bg-chip">
+            <tr>
+              <th className="p-2 text-left font-semibold text-ink">Saving</th>
+              <th className="p-2 text-right font-semibold text-ink">Annual saving</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((line, i) => (
+              <tr key={i} className="border-t border-rule-soft">
+                <td className="p-2 text-ink">{names[i]}</td>
+                <td className="gb-data p-2 text-right text-ink">{formatRupees(lineAnnual(line))}</td>
+              </tr>
+            ))}
+            <tr className="border-t border-rule-soft bg-chip">
+              <td className="p-2 font-semibold text-ink">Total of {lines.length} savings</td>
+              <td className="gb-data p-2 text-right font-semibold text-ink">{formatRupees(summary.annualSaving)}</td>
+            </tr>
+          </tbody>
+        </table>
+      ) : null}
       {summary ? (
         <dl className="grid gap-4 sm:grid-cols-3">
           <div>
-            <dt className="gb-label">Annual saving</dt>
+            <dt className="gb-label">{lines.length > 1 ? `Total of ${lines.length} savings, per year` : 'Annual saving'}</dt>
             <dd className="gb-data text-lg font-semibold text-ink">{formatRupees(summary.annualSaving)}</dd>
           </div>
           <div>
@@ -154,6 +170,46 @@ export function SavingCalculator({
   );
 }
 
+/** The saving-type picker: choosing a type adds that saving. */
+function AddSaving({ onAdd, label }: { onAdd: (type: KaizenSavingType) => void; label?: string }) {
+  return (
+    <Select
+      value=""
+      aria-label={label ?? 'Type of saving'}
+      onChange={(event) => {
+        const type = event.target.value as KaizenSavingType;
+        if (!type) return;
+        event.currentTarget.blur();
+        onAdd(type);
+      }}
+    >
+      <option value="">{label ?? 'Choose…'}</option>
+      {KAIZEN_SAVING_TYPES.map((type) => (
+        <option key={type} value={type}>
+          {SAVING_TYPES[type].label}: {SAVING_TYPES[type].title}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/** Each saving's name; a type added twice is numbered (Motion, Motion 2), as on the phone. */
+function lineNames(lines: readonly KaizenSavingLine[]): string[] {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const n = (seen.get(line.type) ?? 0) + 1;
+    seen.set(line.type, n);
+    const label = SAVING_TYPES[line.type].label;
+    return n > 1 ? `${label} ${n}` : label;
+  });
+}
+
+/** What one saving adds to the yearly total: hard and soft only, as `savingTotals` counts it. */
+function lineAnnual(line: KaizenSavingLine): number | null {
+  const result = calcSavingLine(line);
+  return result && (result.cls === 'hard' || result.cls === 'soft') ? result.year : null;
+}
+
 /** A cost kept for the whole Kaizen, put on its first saving when no saving holds one. */
 function withCost(lines: readonly KaizenSavingLine[], cost: number | null): KaizenSavingLine[] {
   const held = lines.some((line) => Number(line.values.inv) > 0);
@@ -163,10 +219,13 @@ function withCost(lines: readonly KaizenSavingLine[], cost: number | null): Kaiz
 
 function SavingLineEditor({
   line,
+  adder,
   onChange,
   onRemove,
 }: {
   line: KaizenSavingLine;
+  /** "Add another saving", just above this saving's type; null where it is not offered. */
+  adder: ReactNode;
   onChange: (values: KaizenSavingLine['values']) => void;
   onRemove: () => void;
 }) {
@@ -229,6 +288,7 @@ function SavingLineEditor({
 
   return (
     <div data-saving-line className="space-y-3 border border-rule-soft p-3">
+      {adder ? <div className="max-w-xs">{adder}</div> : null}
       <p className="font-bold text-ink">{type.title}</p>
       <p className="text-sm text-ink-2">{type.note}</p>
       <div className="grid gap-4 sm:grid-cols-2">{type.fields.filter((f) => savingFieldShown(line, f)).map(input)}</div>
