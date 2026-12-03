@@ -1,7 +1,7 @@
 name: Staging deploy
 
-# TEMPORARY read-only diagnosis of staging photo uploads (owner, 2026-12-03). Deploys nothing,
-# and ends failed on purpose so the staging deploy guard keeps pointing at the last real deploy.
+# TEMPORARY read-only diagnosis of staging photo uploads, part 2 (owner, 2026-12-03). Deploys
+# nothing, and ends failed on purpose so the staging deploy guard keeps the last real deploy.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   deploy:
@@ -21,21 +20,7 @@ jobs:
       group: staging
       cancel-in-progress: false
     steps:
-      - name: Browser upload preflight to photo storage (from outside)
-        run: |
-          for m in PUT GET; do
-            echo "== preflight $m"
-            curl -s -o /dev/null -D - -X OPTIONS \
-              -H 'Origin: https://staging.leanstack.tech' \
-              -H "Access-Control-Request-Method: $m" \
-              -H 'Access-Control-Request-Headers: content-type' \
-              https://objects-staging.leanstack.tech/audit5s-staging/diag-probe.jpg | tr -d '\r' || true
-          done
-          echo "== unsigned PUT (expect 403 AccessDenied with CORS headers)"
-          curl -s -D - -X PUT -H 'Origin: https://staging.leanstack.tech' -H 'content-type: image/jpeg' \
-            --data-binary 'x' https://objects-staging.leanstack.tech/audit5s-staging/diag-probe.jpg | tr -d '\r' | head -30 || true
-          echo "== health"; curl -s -o /dev/null -w '%{http_code}\n' https://objects-staging.leanstack.tech/minio/health/ready || true
-      - name: Server state (read-only)
+      - name: Staging database counts (read-only)
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -48,18 +33,15 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE' || true
           cd /opt/audit5s-staging
-          c() { docker compose -f compose.yml --env-file .env "$@"; }
-          echo "== disk"; df -h / /var/lib/docker 2>/dev/null
-          echo "== containers"; c ps --format '{{.Service}} {{.Status}}'
-          echo "== api: upload / photo / storage lines, last 24h"
-          c logs --since 24h --no-color api 2>&1 | grep -iE 'upload|photo|evidence|s3|minio|objects|ECONN|ENOTFOUND|EAI_AGAIN|storage|"level":(50|60)|statusCode":(4|5)[0-9][0-9]' \
-            | grep -v '/health' | tail -80 | cut -c1-600
-          echo "== object-storage, last 24h"
-          c logs --since 24h --no-color object-storage 2>&1 | tail -60 | cut -c1-400
-          echo "== web (caddy) object/upload errors, last 24h"
-          c logs --since 24h --no-color web 2>&1 | grep -iE 'objects-staging|error' | tail -30 | cut -c1-500
-          echo "== photo rows by state"
-          c exec -T postgres psql -U postgres -d audit5s -At -c "select 'evidence', sync_state, count(*), max(created_at) from evidence group by 2 order by 2; select 'kaizen_photo', count(*), count(uploaded_at), max(created_at) from kaizen_photo" 2>&1 | head -20
+          q() { echo "== $1"; docker compose -f compose.yml --env-file .env exec -T postgres psql -U postgres -d audit5s -A -F ' | ' -c "BEGIN READ ONLY; $2; ROLLBACK;" 2>&1 | grep -v '^BEGIN$\|^ROLLBACK$'; }
+          q "kaizens created per day, by status (discarded counted)" "select date(k.created_at) d, k.status, count(*) n, count(k.discarded_at) discarded, count(p.kaizen_id) with_photos from kaizen k left join (select distinct kaizen_id from kaizen_photo) p on p.kaizen_id=k.id where k.created_at > now() - interval '10 days' group by 1,2 order by 1,2"
+          q "kaizen photos per day" "select date(created_at) d, count(*) n, count(uploaded_at) uploaded, count(deleted_at) deleted from kaizen_photo where created_at > now() - interval '10 days' group by 1 order by 1"
+          q "audit photos per day" "select date(created_at) d, sync_state, count(*) from evidence where created_at > now() - interval '10 days' group by 1,2 order by 1,2"
+          q "kaizen authors by role, last 10 days" "select u.role, count(*) from kaizen k join "user" u on u.id=k.author_user_id where k.created_at > now() - interval '10 days' group by 1"
+          q "activity per day (audit log)" "select date(occurred_at) d, action, count(*) from audit_log where occurred_at > now() - interval '5 days' and (action ilike '%kaizen%' or action ilike '%evidence%' or action ilike '%photo%' or action ilike '%login%') group by 1,2 order by 1,2"
+          q "sync conflicts, last 10 days" "select date(created_at) d, entity_type, reason, count(*) from sync_conflict where created_at > now() - interval '10 days' group by 1,2,3 order by 1"
+          echo "== api errors since the last restart"
+          docker compose -f compose.yml --env-file .env logs --no-color api 2>&1 | grep -E '"level":"(error|warn)"' | tail -40 | cut -c1-600
           REMOTE
       - name: Stop here on purpose (nothing deployed)
         run: exit 1
