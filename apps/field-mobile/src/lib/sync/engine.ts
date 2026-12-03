@@ -28,6 +28,7 @@ import {
   markPending,
   markSettled,
   markSyncing,
+  parentHeldHere,
   readyItems,
   removeItem,
   removePrematureCommits,
@@ -536,6 +537,17 @@ async function applyVerdict(
     }
 
     case 'RETRY_AFTER_PARENT': {
+      // Unless the parent will never come: this phone settled it as held, cancelled or set
+      // aside. Then the child is held with it, and its reason said, rather than sent again at
+      // every sync for ever as "Saved on this device" (staging, 2026-12-03).
+      const parent = await heldParent(database, verdict.missingParent);
+      if (parent) {
+        if (row.entityType === 'evidence') await markEvidenceSynced(database, row.entityId);
+        if (row.entityType === 'kaizen_submission') await settleLocalKaizenSubmission(database, row.entityId);
+        await markSettled(database, row.id, `Held for review with its ${parent.word}: ${parent.reason}`);
+        result.conflicted += 1;
+        return;
+      }
       // Not a failure: the parent is in a later batch or a later cycle. The attempt count
       // is deliberately **not** incremented — a torn queue must not exhaust its retries on
       // work that is perfectly good.
@@ -585,6 +597,30 @@ async function applyVerdict(
 }
 
 // ---------------------------------------------------------------------------- helpers
+
+/** The parents a child can wait for, in words. */
+const PARENT_WORDS: Record<string, string> = {
+  audit: 'audit',
+  audit_zone: 'Zone',
+  question_response: 'answer',
+  evidence: 'photo',
+  kaizen: 'Kaizen',
+};
+
+/** A `kind:id` the server is waiting for that this phone will never send, with why. */
+async function heldParent(
+  database: LocalDatabase,
+  missingParent: string | undefined,
+): Promise<{ word: string; reason: string } | null> {
+  const at = missingParent?.indexOf(':') ?? -1;
+  if (!missingParent || at < 0) return null;
+  const kind = missingParent.slice(0, at);
+  const word = PARENT_WORDS[kind];
+  if (!word) return null;
+  const reason = await parentHeldHere(database, kind, missingParent.slice(at + 1));
+  return reason ? { word, reason: reason.replace(/^Held for review: /, '') } : null;
+}
+
 
 /**
  * One failed attempt, scheduled or abandoned by the **shared** retry policy.

@@ -1047,3 +1047,56 @@ describe('a 5S change its audit overtook, stuck before the server held such item
     expect((await readSyncStatus(database)).deadLettered).toBe(n);
   });
 });
+
+describe('an item whose parent this phone will never send (staging 2026-12-03: "Saved on this device: 33 items")', () => {
+  /** The server's answer for an answer whose Zone it never got: send the Zone first. */
+  const waitForZone = (auditZoneId: string) =>
+    ({
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) =>
+          item.entityType === 'question_response'
+            ? { outboxId: item.outboxId, entityId: item.entityId, status: 'RETRY_AFTER_PARENT' as const, missingParent: `audit_zone:${auditZoneId}` }
+            : { outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const },
+        ),
+      }),
+    }) as unknown as SyncTransport;
+
+  async function answerInZone() {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await saveLocalResponse(database, {
+      auditZoneId,
+      auditId,
+      checklistQuestionId: 'q-01',
+      section: 'S1_SORT',
+      globalOrder: 1,
+      value: 'SCORE_2',
+    });
+    const zone = (await database.select().from(outbox)).find((row) => row.entityType === 'audit_zone')!;
+    return { auditZoneId, zone };
+  }
+
+  it('is held with its Zone when the Zone was held, not sent again at every sync', async () => {
+    const { auditZoneId, zone } = await answerInZone();
+    await markSettled(database, zone.id, 'Held for review: This audit was cancelled');
+
+    await runSync(database, waitForZone(auditZoneId), { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).pendingItems).toBe(0);
+    const answer = (await database.select().from(outbox)).find((row) => row.entityType === 'question_response');
+    expect(answer?.state).toBe('SYNCED');
+    expect(answer?.lastError).toBe('Held for review with its Zone: This audit was cancelled');
+  });
+
+  it('still waits while the Zone may yet arrive', async () => {
+    const { auditZoneId, zone } = await answerInZone();
+    await markDeadLetter(database, zone.id, { attempts: 1, lastError: 'Server unavailable' });
+
+    await runSync(database, waitForZone(auditZoneId), { deviceId: 'device' });
+
+    const answer = (await database.select().from(outbox)).find((row) => row.entityType === 'question_response');
+    expect(answer?.state).toBe('PENDING');
+  });
+});
