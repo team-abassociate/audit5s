@@ -1,26 +1,84 @@
 name: Staging deploy
 
-# TEMPORARY read-only diagnosis of staging photo uploads, part 2 (owner, 2026-12-03). Deploys
-# nothing, and ends failed on purpose so the staging deploy guard keeps the last real deploy.
+# Temporary (R-84). Staging never publishes an OTA update, so no phone on production changes.
+# Send a short branch by hand: gh workflow run deploy-staging.yml --ref <branch>
+# It deploys only a branch that contains what staging runs now (merge that branch in first);
+# -f replace=true replaces it anyway, once agreed with whoever deployed it.
 on:
   workflow_dispatch:
     inputs:
       replace:
+        description: >-
+          Replace what staging runs even though this branch does not contain it. Others' work
+          then leaves staging until it is merged back: agree it with them first.
         type: boolean
         default: false
 
 permissions:
   contents: read
+  packages: write
+  # The guard below reads which commit the last staging deploy ran.
+  actions: read
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Holds the VPS secrets. Nothing here reaches production's containers.
     environment: production
     concurrency:
       group: staging
-      cancel-in-progress: false
+      cancel-in-progress: true
     steps:
-      - name: Staging database counts (read-only)
+      - uses: actions/checkout@v4
+        with:
+          # The whole history, so the guard can tell whether this branch contains staging's.
+          fetch-depth: 0
+      # Several people send branches to the one staging, and a branch without the others' work
+      # took it off staging, unseen (owner, 2026-12-01). So a deploy goes ahead only if this
+      # branch contains the commit staging runs now: merge it in first, then deploy.
+      - name: Keep what staging runs
+        if: ${{ !inputs.replace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-staging.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.head_sha) \(.head_branch) \(.actor.login)"')
+          read -r sha branch who <<< "$last"
+          if [ -z "$sha" ]; then echo "No earlier staging deploy: nothing to keep."; exit 0; fi
+          git fetch --quiet origin "$sha" || true
+          if git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+            echo "This branch contains what staging runs ($branch, ${sha:0:7}, deployed by $who)."
+          else
+            echo "::error title=Staging runs work this branch does not have::Staging runs $branch (${sha:0:7}), deployed by $who. Merge it into $GITHUB_REF_NAME first (git fetch origin $branch && git merge origin/$branch), push, and deploy again. To replace it anyway, agree it with $who and run with replace=true."
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/team-abassociate/audit5s-api:staging-${{ github.sha }}
+          # Layers kept between runs: only what changed is rebuilt.
+          cache-from: type=gha,scope=staging-api
+          cache-to: type=gha,scope=staging-api,mode=max
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/team-abassociate/audit5s-web:staging-${{ github.sha }}
+          # Layers kept between runs: only what changed is rebuilt.
+          cache-from: type=gha,scope=staging-web
+          cache-to: type=gha,scope=staging-web,mode=max
+      - name: Deploy to staging
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
@@ -31,13 +89,6 @@ jobs:
           printf '%s' "$VPS_SSH_KEY" | base64 --decode > ~/.ssh/id_ed25519
           chmod 0600 ~/.ssh/id_ed25519
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE' || true
-          cd /opt/audit5s-staging
-          q() { echo "== $1"; docker compose -f compose.yml --env-file .env exec -T postgres psql -U postgres -d audit5s -A -F ' | ' -c "BEGIN READ ONLY; $2; ROLLBACK;" </dev/null 2>&1 | grep -v '^BEGIN$\|^ROLLBACK$'; }
-          q "sync conflict reasons, last 4 days" "select date(created_at) d, entity_type, left(coalesce(detail,''),300) detail, count(*) from sync_conflict where created_at > now() - interval '4 days' group by 1,2,3 order by 1"
-          q "sync conflict columns" "select column_name from information_schema.columns where table_name='sync_conflict' order by ordinal_position"
-          echo "== api errors since the last restart"
-          docker compose -f compose.yml --env-file .env logs --no-color api </dev/null 2>&1 | grep -E '"level":"(error|warn)"' | tail -40 | cut -c1-600
-          REMOTE
-      - name: Stop here on purpose (nothing deployed)
-        run: exit 1
+          tar -czf - -C infra/staging compose.yml Caddyfile deploy.sh -C ../sql 00-roles.sql |
+            ssh -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+              "mkdir -p /opt/audit5s-staging && tar -xzf - -C /opt/audit5s-staging && bash /opt/audit5s-staging/deploy.sh $GITHUB_SHA"
