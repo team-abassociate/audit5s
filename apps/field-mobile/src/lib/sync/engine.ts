@@ -231,10 +231,32 @@ async function settleHeldZonePhotos(database: LocalDatabase): Promise<void> {
   for (const row of await itemsInState(database, 'DEAD_LETTER')) {
     if (row.entityType !== 'evidence') continue;
     const [photo] = await evidenceById(database, row.entityId);
-    if (!photo?.auditZoneId || !(await isZoneHeld(database, photo.auditZoneId))) continue;
+    if (!photo) continue;
+    // Likewise a photo of an audit that was cancelled, refused before this learned to set it
+    // aside (staging, 2026-12-03): what it said when it died is all the phone has to go on.
+    if (row.lastError !== null && AUDIT_CANCELLED.test(row.lastError)) {
+      await markEvidenceSynced(database, photo.id);
+      await markSettled(database, row.id, CANCELLED_NOTE);
+      continue;
+    }
+    if (!photo.auditZoneId || !(await isZoneHeld(database, photo.auditZoneId))) continue;
     await markEvidenceSynced(database, photo.id);
     await markSettled(database, row.id, 'Held for review: its Zone was held');
   }
+}
+
+/**
+ * The server's answer for a photo of an audit that was cancelled (409, evidence.service
+ * `assertWritable`). Such a photo can never go: the audit it belongs to is over. On staging
+ * (2026-12-03) every person in a cancelled audit got "photos could not be uploaded" for its
+ * photos, with Retry the only way out, and Retry is refused the same way.
+ */
+const AUDIT_CANCELLED = /audit was cancelled/i;
+const CANCELLED_NOTE = 'Not uploaded: its audit was cancelled';
+
+function isAuditCancelled(error: unknown): boolean {
+  const failure = error as { status?: number; message?: unknown } | null;
+  return failure?.status === 409 && typeof failure.message === 'string' && AUDIT_CANCELLED.test(failure.message);
 }
 
 // ----------------------------------------------------------------------- media queue
@@ -297,6 +319,13 @@ async function drainMediaQueue(
       if (status === 404 && row.auditZoneId && (await isZoneHeld(database, row.auditZoneId))) {
         await markEvidenceSynced(database, row.id);
         await markSettled(database, item.id, 'Held for review: its Zone was held');
+        continue;
+      }
+      // A photo of a cancelled audit is set aside, kept on the phone, rather than raising a
+      // popup whose Retry is refused again: the audit is over, so it has nowhere to go.
+      if (isAuditCancelled(error)) {
+        await markEvidenceSynced(database, row.id);
+        await markSettled(database, item.id, CANCELLED_NOTE);
         continue;
       }
       await recordFailure(database, item, error, now());

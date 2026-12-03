@@ -947,3 +947,59 @@ describe('a photo of a held Zone that dead-lettered before 0c7f996 (staging 2026
     expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
   });
 });
+
+describe('a photo of an audit that was cancelled (staging 2026-12-03)', () => {
+  const accepted = {
+    pushBatch: async (request: SyncBatchRequest) => ({
+      batchId: request.batchId,
+      serverTime: new Date().toISOString(),
+      replayed: false,
+      results: request.items.map((item) => ({ outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const })),
+    }),
+  };
+
+  it('is set aside, not dead-lettered behind a popup whose Retry is refused again', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const transport = {
+      ...accepted,
+      uploadIntent: async () => {
+        throw Object.assign(new Error('This audit was cancelled'), { status: 409 });
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    const status = await readSyncStatus(database);
+    expect(status.deadLetteredPhotos).toBe(0);
+    expect(status.deadLettered).toBe(0);
+    const [item] = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    expect(item?.lastError).toBe('Not uploaded: its audit was cancelled');
+  });
+
+  it('already stuck from an earlier sync, is cleared on the next one', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const media = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    for (const row of media) await markDeadLetter(database, row.id, { attempts: 1, lastError: 'This audit was cancelled' });
+
+    await runSync(database, accepted as unknown as SyncTransport, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(0);
+  });
+
+  it('still dead-letters any other refusal, so it stays in front of the auditor', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const transport = {
+      ...accepted,
+      uploadIntent: async () => {
+        throw Object.assign(new Error('Another device is conducting this audit.'), { status: 409 });
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
+  });
+});
