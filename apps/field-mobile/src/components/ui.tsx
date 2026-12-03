@@ -1109,6 +1109,7 @@ export function SelectField<T extends string>({
   onChange,
   placeholder = 'Choose…',
   searchable = false,
+  trigger,
 }: {
   label: string;
   options: ReadonlyArray<{ value: T; label: string; detail?: string | null }>;
@@ -1117,6 +1118,11 @@ export function SelectField<T extends string>({
   placeholder?: string;
   /** A search box over the options, for a list long enough to hunt through (every Unit). */
   searchable?: boolean;
+  /**
+   * Opens the same sheet from something else (a button) in place of the labelled field: the
+   * calculator's "Add another saving" on each saving (owner, 2026-12-03).
+   */
+  trigger?: (open: () => void) => ReactNode;
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -1129,22 +1135,27 @@ export function SelectField<T extends string>({
   const current = options.find((option) => option.value === value);
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = options.filter((option) => words.every((word) => option.label.toLocaleLowerCase().includes(word)));
+  const openSheet = () => {
+    // A text box left focused under the sheet takes the focus back when it closes, and
+    // the form scrolls to it: picking "What did it save?" jumped to Benefits above.
+    Keyboard.dismiss();
+    // Web: the sheet hands the focus back to this field when it closes, and the browser
+    // scrolls it into view. "What did it save?" sits below the saving just added, so the
+    // form jumped down to "Add another saving". Let go of it first; the form stays put.
+    (globalThis as { document?: { activeElement?: { blur?(): void } | null } }).document?.activeElement?.blur?.();
+    setOpen(true);
+  };
   return (
     <View style={styles.field}>
+      {trigger ? (
+        trigger(openSheet)
+      ) : (
+      <>
       <Label>{label}</Label>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${current?.label ?? placeholder}. Tap to change.`}
-        onPress={() => {
-          // A text box left focused under the sheet takes the focus back when it closes, and
-          // the form scrolls to it: picking "What did it save?" jumped to Benefits above.
-          Keyboard.dismiss();
-          // Web: the sheet hands the focus back to this field when it closes, and the browser
-          // scrolls it into view. "What did it save?" sits below the saving just added, so the
-          // form jumped down to "Add another saving". Let go of it first; the form stays put.
-          (globalThis as { document?: { activeElement?: { blur?(): void } | null } }).document?.activeElement?.blur?.();
-          setOpen(true);
-        }}
+        onPress={openSheet}
         style={[styles.input, styles.select]}
       >
         <View style={styles.selectText}>
@@ -1155,6 +1166,8 @@ export function SelectField<T extends string>({
         </View>
         <Text style={styles.selectCaret}>▾</Text>
       </Pressable>
+      </>
+      )}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)} statusBarTranslucent>
         <Pressable style={styles.scrim} onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel="Close" />
         <View

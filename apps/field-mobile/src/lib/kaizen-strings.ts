@@ -209,6 +209,8 @@ export interface KaizenStrings {
     addPlaceholder: string;
     missing: string;
     total: string;
+    /** The total once a Kaizen has more than one saving, so it reads as their sum. */
+    totalOf: (count: number) => string;
     cost: string;
     use: string;
     close: string;
@@ -499,6 +501,7 @@ const EN: KaizenStrings = {
     addPlaceholder: 'Tap to choose: manpower, material, defects…',
     missing: 'Still to fill:',
     total: 'Total annual saving',
+    totalOf: (count) => `Total of ${count} savings, per year`,
     cost: 'Cost of implementation, ₹ (one-time)',
     use: 'Use this saving',
     close: 'Close',
@@ -784,6 +787,7 @@ const HI: KaizenStrings = {
     addPlaceholder: 'चुनने के लिए टैप करें: मैनपावर, मटीरियल, दोष…',
     missing: 'अभी भरना है:',
     total: 'कुल वार्षिक बचत',
+    totalOf: (count) => `${count} बचतों का कुल, प्रति वर्ष`,
     cost: 'लागू करने की लागत, ₹ (एक बार)',
     use: 'यह बचत लें',
     close: 'बंद करें',
@@ -1069,6 +1073,7 @@ const MR: KaizenStrings = {
     addPlaceholder: 'निवडण्यासाठी टॅप करा: मनुष्यबळ, साहित्य, दोष…',
     missing: 'अजून भरायचे:',
     total: 'एकूण वार्षिक बचत',
+    totalOf: (count) => `${count} बचतींची एकूण, दर वर्षी`,
     cost: 'अंमलबजावणीचा खर्च, ₹ (एकदाच)',
     use: 'ही बचत घ्या',
     close: 'बंद करा',

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { KAIZEN_SAVING_TYPES, type KaizenSavingCalc, type KaizenSavingLine } from '@audit5s/contracts';
 import {
@@ -108,6 +108,12 @@ export function SavingCalculator({
     }
   };
 
+  /** A new saving opens to be filled; the others fold away. */
+  const add = (type: KaizenSavingLine['type']) =>
+    setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)]);
+  const canAdd = items.length < MAX_LINES;
+  const typeOptions = KAIZEN_SAVING_TYPES.map((type) => ({ value: type, label: SAVING_TYPES[type].label, detail: SAVING_TYPES[type].title }));
+
   const update = (id: number, change: (i: LineItem) => LineItem) =>
     setItems((all) => all.map((i) => (i.id === id ? change(i) : i)));
 
@@ -153,7 +159,7 @@ export function SavingCalculator({
       <Muted>{t.intro}</Muted>
       {/* At the top and marked out, so another saving is one tap away rather than at the
           bottom of every line (owner, 2026-12-01). */}
-      {items.length < MAX_LINES ? (
+      {canAdd ? (
         <View style={styles.adder} testID="kaizen-calc-add">
           <View style={styles.adderHead}>
             <Icon name="add-circle" color={theme.color.primaryInk} size={22} />
@@ -162,20 +168,34 @@ export function SavingCalculator({
           <SelectField
             label={t.addPick}
             placeholder={t.addPlaceholder}
-            options={KAIZEN_SAVING_TYPES.map((type) => ({ value: type, label: SAVING_TYPES[type].label, detail: SAVING_TYPES[type].title }))}
+            options={typeOptions}
             value={null}
-            // the new line opens to be filled; the others fold away
-            onChange={(type) => setItems((all) => [...all.map((x) => ({ ...x, open: false })), item(newSavingLine(type), true)])}
+            onChange={add}
           />
         </View>
       ) : null}
       {list}
-      {items.map((i) => (
+      {items.map((i, index) => (
         <SavingLineEditor
           key={i.id}
           line={i.line}
           open={i.open}
           t={t}
+          // On the saving being filled, and on the last one: the box at the top has scrolled
+          // away by then, and one Kaizen often saves in more than one way (owner, 2026-12-03).
+          adder={
+            canAdd && (i.open || index === items.length - 1) ? (
+              <SelectField
+                label={t.addPick}
+                options={typeOptions}
+                value={null}
+                onChange={add}
+                trigger={(pick) => (
+                  <Button variant="secondary" compact icon="add-circle" title={t.add} onPress={pick} testID="kaizen-calc-add-another" />
+                )}
+              />
+            ) : null
+          }
           onToggle={() => update(i.id, (x) => ({ ...x, open: !x.open }))}
           onChange={(values) => update(i.id, (x) => ({ ...x, line: { ...x.line, values: { ...x.line.values, ...values } } }))}
           onRemove={() => remove(i.id)}
@@ -184,7 +204,7 @@ export function SavingCalculator({
       {summary ? (
         <View style={styles.totals}>
           <View style={styles.total}>
-            <Label>{t.total}</Label>
+            <Label>{lines.length > 1 ? t.totalOf(lines.length) : t.total}</Label>
             <Text style={styles.figure}>{formatRupees(summary.annualSaving)}</Text>
           </View>
           <View style={styles.total}>
@@ -291,7 +311,7 @@ function SavingTable({
       {total ? (
         <>
           <View style={[styles.row, styles.rowRule, styles.totalRow]}>
-            {name(t.tableTotal, true)}
+            {name(lines.length > 1 ? t.totalOf(lines.length) : t.tableTotal, true)}
             {money(total.annualSaving, true)}
           </View>
           <View style={[styles.row, styles.rowRule]}>
@@ -316,6 +336,7 @@ function SavingLineEditor({
   line,
   open,
   t,
+  adder,
   onToggle,
   onChange,
   onRemove,
@@ -323,6 +344,8 @@ function SavingLineEditor({
   line: KaizenSavingLine;
   open: boolean;
   t: KaizenStrings['calc'];
+  /** "Add another saving", just above this saving's type; null where it is not offered. */
+  adder: ReactNode;
   onToggle: () => void;
   onChange: (values: KaizenSavingLine['values']) => void;
   onRemove: () => void;
@@ -394,6 +417,7 @@ function SavingLineEditor({
 
   return (
     <View ref={box} collapsable={false} style={styles.line}>
+      {adder}
       <Pressable
         onPress={onToggle}
         accessibilityRole="button"
