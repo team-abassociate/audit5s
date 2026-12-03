@@ -56,7 +56,7 @@ export default function KaizenDetailScreen() {
     reviewedLeft?: string;
   }>();
   const database = useLocalDatabase();
-  const { can } = useSession();
+  const { can, user } = useSession();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
 
@@ -187,7 +187,9 @@ export default function KaizenDetailScreen() {
           />
         ) : null}
 
-        {local.data &&
+        {/* The author's own, whether or not this phone holds it (another phone, /field in a
+            browser): the reopen stores it here before the form opens (owner, 2026-12-03). */}
+        {online.data?.authorUserId === user?.id &&
         (online.data?.status === 'SUBMITTED' || online.data?.status === 'APPROVED') &&
         view.status === online.data.status ? (
           online.data.reopenCount < KAIZEN_MAX_REOPENS ? (

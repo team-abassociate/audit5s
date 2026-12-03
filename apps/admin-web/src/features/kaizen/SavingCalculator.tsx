@@ -62,21 +62,39 @@ export function SavingCalculator({
     last?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true });
   }, [lines.length]);
 
-  if (!open) {
-    return (
-      <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
-        {initial ? 'Change the calculation' : 'Calculate the saving'}
-      </Button>
-    );
-  }
-
-  const summary = savingSummary(lines);
   const canAdd = lines.length < MAX_LINES;
   /** The new saving goes in at the bottom, and the page goes to it (above). */
   const add = (type: KaizenSavingType) => {
     added.current = true;
     setLines((all) => [...all, newSavingLine(type)]);
   };
+
+  if (!open) {
+    return (
+      <div className="space-y-3">
+        {/* After "Use this saving" too, at the top: another saving is added from here, without
+            first finding "Change the calculation" (owner, 2026-12-03). Picking one opens the
+            calculator with it added and ready to fill. */}
+        {initial?.length && canAdd ? (
+          <div className="border-2 border-ink bg-chip p-3">
+            <Field label="+ Add another saving">
+              <AddSaving
+                onAdd={(type) => {
+                  add(type);
+                  setOpen(true);
+                }}
+              />
+            </Field>
+          </div>
+        ) : null}
+        <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+          {initial ? 'Change the calculation' : 'Calculate the saving'}
+        </Button>
+      </div>
+    );
+  }
+
+  const summary = savingSummary(lines);
   const names = lineNames(lines);
   const setValue = (index: number, values: KaizenSavingLine['values']) =>
     setLines((all) => all.map((line, i) => (i === index ? { ...line, values: { ...line.values, ...values } } : line)));

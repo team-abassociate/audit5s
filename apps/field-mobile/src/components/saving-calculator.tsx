@@ -138,9 +138,30 @@ export function SavingCalculator({
     </View>
   ) : null;
 
+  /** The marked box that adds a saving; null once the list is full. */
+  const adder = (onPick: (type: KaizenSavingLine['type']) => void) =>
+    canAdd ? (
+      <View style={styles.adder} testID="kaizen-calc-add">
+        <View style={styles.adderHead}>
+          <Icon name="add-circle" color={theme.color.primaryInk} size={22} />
+          <Text style={styles.adderTitle}>{items.length ? t.add : t.type}</Text>
+        </View>
+        <SelectField label={t.addPick} placeholder={t.addPlaceholder} options={typeOptions} value={null} onChange={onPick} />
+      </View>
+    ) : null;
+
   if (!open) {
     return (
       <View ref={box} collapsable={false} style={styles.calc}>
+        {/* After "Use" too, at the top: another saving is added from here, without first
+            finding "Change the calculation" (owner, 2026-12-03). Picking one opens the
+            calculator with it added and ready to fill. */}
+        {items.length
+          ? adder((type) => {
+              add(type);
+              setOpen(true);
+            })
+          : null}
         {list}
         {items.length ? <SavingTable lines={lines} names={names} t={t} total={summary} /> : null}
         <Button
@@ -159,21 +180,7 @@ export function SavingCalculator({
       <Muted>{t.intro}</Muted>
       {/* At the top and marked out, so another saving is one tap away rather than at the
           bottom of every line (owner, 2026-12-01). */}
-      {canAdd ? (
-        <View style={styles.adder} testID="kaizen-calc-add">
-          <View style={styles.adderHead}>
-            <Icon name="add-circle" color={theme.color.primaryInk} size={22} />
-            <Text style={styles.adderTitle}>{items.length ? t.add : t.type}</Text>
-          </View>
-          <SelectField
-            label={t.addPick}
-            placeholder={t.addPlaceholder}
-            options={typeOptions}
-            value={null}
-            onChange={add}
-          />
-        </View>
-      ) : null}
+      {adder(add)}
       {list}
       {items.map((i, index) => (
         <SavingLineEditor
