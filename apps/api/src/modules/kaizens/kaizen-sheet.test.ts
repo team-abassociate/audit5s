@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import type { KaizenDetail } from '@audit5s/contracts';
 import { formatDate } from '@audit5s/domain';
 import { describe, expect, it } from 'vitest';
-import { compactRupees, costNote, numberedLines, renderKaizenSheetHtml, targetLine } from './kaizen-sheet';
+import { compactRupees, costNote, numberedLines, renderKaizenSheetHtml } from './kaizen-sheet';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const kaizen: KaizenDetail = {
@@ -24,14 +24,6 @@ const kaizen: KaizenDetail = {
 } as KaizenDetail;
 
 describe('Kaizen sheet', () => {
-  it('prints the target with its date, either alone, or nothing', () => {
-    const due = formatDate('2026-11-30');
-    expect(targetLine({ target: '≤ 20 min', targetDate: '2026-11-30' })).toBe(`≤ 20 min by ${due}`);
-    expect(targetLine({ target: '≤ 20 min', targetDate: null })).toBe('≤ 20 min');
-    expect(targetLine({ target: null, targetDate: '2026-11-30' })).toBe(`by ${due}`);
-    expect(targetLine({ target: null, targetDate: null })).toBeNull();
-  });
-
   it('numbers countermeasures, dropping typed numbering', () => {
     expect(numberedLines('1. a\n\n2) b\n- c')).toEqual(['a', 'b', 'c']);
     expect(numberedLines(null)).toEqual([]);
@@ -58,6 +50,19 @@ describe('Kaizen sheet', () => {
     expect(html).toContain('[photo / sketch]');
     expect(html).toContain('<b>▼</b>');
     expect(html).toContain('Cost to implement');
+    expect(html).not.toContain('wastes attacked');
+    expect(html).not.toContain('CONTINUOUS IMPROVEMENT');
+  });
+
+  it('prints department, implementation date and the monthly share of the annual saving', () => {
+    const html = renderKaizenSheetHtml({ ...kaizen, departmentLabel: 'Production' }, { before: null, after: null });
+    expect(html).toContain('Production');
+    expect(html).toContain('Implementation date');
+    expect(html).not.toContain('target date');
+    expect(html).not.toContain(formatDate('2026-11-30'));
+    expect(html).toContain('₹35,000 a month');
+    const unknown = renderKaizenSheetHtml({ ...kaizen, annualSaving: null, implementedOn: null }, { before: null, after: null });
+    expect(unknown).not.toContain('a month');
     if (process.env.KAIZEN_SHEET_OUT) {
       writeFileSync(process.env.KAIZEN_SHEET_OUT, renderKaizenSheetHtml(kaizen, { before: null, after: null }));
     }
