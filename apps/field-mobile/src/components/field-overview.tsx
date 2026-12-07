@@ -2,7 +2,8 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import type { AuditStatus, AuditType } from '@audit5s/contracts';
-import { awaitsResponse } from '@audit5s/domain';
+import { awaitsResponse, groupAuditsByUnit, zoneTags } from '@audit5s/domain';
+import { AuditGroupList, ZoneTags } from './audit-groups';
 import {
   Button,
   Card,
@@ -22,6 +23,7 @@ import { isOverdue } from '../lib/cross-audit-call';
 import { syncCatalogue } from '../lib/catalogue';
 import { listLocalAudits, pendingOutboxCount } from '../lib/db/audit.repository';
 import { useResumableAudits, useResumeAudit } from '../lib/resume-audit';
+import { AuditsElsewhere } from './audits-elsewhere';
 import { listLocalCorrectiveActions } from '../lib/db/corrective-action.repository';
 import { useLocalDatabase } from '../lib/db/provider';
 import { formatDateTime } from '../lib/format';
@@ -121,6 +123,9 @@ export function FieldOverview() {
           }
         />
 
+        {/* R-92: their own audit left open on another device. */}
+        <AuditsElsewhere />
+
         {/* The one slip: findings to answer, and a cross audit called at their Unit. */}
         <SlipStack
           rows={[
@@ -175,49 +180,56 @@ export function FieldOverview() {
             />
           </Card>
         ) : (
-          open.map((audit) => (
-            <Card key={audit.id} rail={audit.status === 'PAUSED' ? 'warn' : 'none'}>
-              <CardHeader
-                title={audit.unitName ?? 'Unit'}
-                description={AUDIT_TYPE_LABELS[audit.auditType as AuditType] ?? audit.auditType}
-                action={
-                  <Chip tone={AUDIT_STATUS_TONE[audit.status as AuditStatus] ?? 'muted'}>
-                    {AUDIT_STATUS_LABELS[audit.status as AuditStatus] ?? audit.status}
-                  </Chip>
-                }
-              />
-              <Data>
-                {audit.zonesTotal === 0
-                  ? 'No Zone started yet'
-                  : `${audit.zonesFinished} of ${audit.zonesTotal} Zone${audit.zonesTotal === 1 ? '' : 's'} finished`}
-              </Data>
-              <Data>Last worked on {formatDateTime(audit.clientUpdatedAt)}</Data>
-              <SelfieChip status={selfies.data?.get(audit.id)} />
-              {/* N7: the reason an abort recorded, read back to the person who wrote it. */}
-              {audit.pauseReason ? <Muted>{audit.pauseReason}</Muted> : null}
-              <View style={styles.actions}>
-                <View style={styles.action}>
-                  <Button icon="play-arrow"
-                    title={audit.status === 'PAUSED' ? 'Resume' : 'Continue'}
-                    busy={resume.isPending && resume.variables?.id === audit.id}
-                    onPress={() => resume.mutate(audit)}
-                  />
-                </View>
-                <View style={styles.action}>
-                  <Button icon="grid-view"
-                    title="Zones"
-                    variant="secondary"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/audit/zones/[auditId]',
-                        params: { auditId: audit.id },
-                      })
+          // Grouped by Unit like every audit list (owner, 2026-11-27), Zones as tags.
+          <AuditGroupList
+            groups={groupAuditsByUnit(open, (audit) => ({ unitId: audit.unitId, unitName: audit.unitName ?? 'Unit' }))}
+            showUnit
+            noun={['open audit', 'open audits']}
+            keyOf={(audit) => audit.id}
+            renderItem={(audit) => (
+                <Card key={audit.id} rail={audit.status === 'PAUSED' ? 'warn' : 'none'}>
+                  <ZoneTags tags={zoneTags(audit.zones)} />
+                  <CardHeader
+                    title={AUDIT_TYPE_LABELS[audit.auditType as AuditType] ?? audit.auditType}
+                    action={
+                      <Chip tone={AUDIT_STATUS_TONE[audit.status as AuditStatus] ?? 'muted'}>
+                        {AUDIT_STATUS_LABELS[audit.status as AuditStatus] ?? audit.status}
+                      </Chip>
                     }
                   />
-                </View>
-              </View>
-            </Card>
-          ))
+                  <Data>
+                    {audit.zonesTotal === 0
+                      ? 'No Zone started yet'
+                      : `${audit.zonesFinished} of ${audit.zonesTotal} Zone${audit.zonesTotal === 1 ? '' : 's'} finished`}
+                  </Data>
+                  <Data>Last worked on {formatDateTime(audit.clientUpdatedAt)}</Data>
+                  <SelfieChip status={selfies.data?.get(audit.id)} />
+                  {/* N7: the reason an abort recorded, read back to the person who wrote it. */}
+                  {audit.pauseReason ? <Muted>{audit.pauseReason}</Muted> : null}
+                  <View style={styles.actions}>
+                    <View style={styles.action}>
+                      <Button icon="play-arrow"
+                        title={audit.status === 'PAUSED' ? 'Resume' : 'Continue'}
+                        busy={resume.isPending && resume.variables?.id === audit.id}
+                        onPress={() => resume.mutate(audit)}
+                      />
+                    </View>
+                    <View style={styles.action}>
+                      <Button icon="grid-view"
+                        title="Zones"
+                        variant="secondary"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/audit/zones/[auditId]',
+                            params: { auditId: audit.id },
+                          })
+                        }
+                      />
+                    </View>
+                  </View>
+                </Card>
+            )}
+          />
         )}
 
         <View style={styles.section}>

@@ -110,6 +110,15 @@ describe('a DRAFT and its number', () => {
     expect(Number(next.kaizenNo.slice(-3))).toBe(Number(kaizen.kaizenNo.slice(-3)) + 1);
   });
 
+  it('takes copies of a new draft that arrive together as replays, not conflicts', async () => {
+    const id = uuidv7();
+    const copies = await Promise.all(
+      [1, 2, 3, 4].map((n) => create(world.actors.ZONE_LEADER, { id, machine: `Lathe ${n}` })),
+    );
+    expect(copies.map((copy) => copy.status)).toEqual([201, 201, 201, 201]);
+    expect(new Set(copies.map((copy) => (copy.body as KaizenDetail).kaizenNo)).size).toBe(1);
+  });
+
   it('refuses an id that is somebody else’s, without saying whose', async () => {
     const mine = await draft(world.actors.ZONE_LEADER);
     const theirs = await create(otherLeader, { id: mine.id });
@@ -118,14 +127,66 @@ describe('a DRAFT and its number', () => {
     expect(outside.status).toBe(409);
   });
 
-  it('keeps the Zone it was filed under', async () => {
+  it('follows a new Zone while editable, renumbered, and never into another Unit (R-88)', async () => {
     const kaizen = await draft(world.actors.ZONE_LEADER);
     const { rows } = await world.owner.query(
       `INSERT INTO zone (unit_id, code, name) VALUES ($1, 'Z-09', 'Paint') RETURNING id`,
       [world.unitA],
     );
     const moved = await create(world.actors.ZONE_LEADER, { id: kaizen.id }, rows[0].id as string);
-    expect(moved.status).toBe(409);
+    expect(moved.status).toBe(201);
+    const seq = kaizen.kaizenNo.split('-').at(-1);
+    expect((moved.body as KaizenDetail).kaizenNo).toBe(`KZ-Z09-${seq}`);
+    expect((await create(world.actors.ZONE_LEADER, { id: kaizen.id }, world.zoneB)).status).toBe(404);
+  });
+
+  it('may be filed by department alone, and a submit needs a Zone or a department (R-88)', async () => {
+    const unitId = world.unitA;
+    const id = uuidv7();
+    const made = await world.request('POST', base, {
+      token: as(world.actors.ZONE_LEADER),
+      body: { id, unitId, zoneId: null, ...COMPLETE_SHEET },
+    });
+    expect(made.status).toBe(201);
+    expect((made.body as KaizenDetail).zoneCode).toBeNull();
+    expect((made.body as KaizenDetail).kaizenNo).toMatch(/^KZ-\d{3,}$/);
+
+    const refused = await world.request('POST', `${base}/${id}/submit`, {
+      token: as(world.actors.ZONE_LEADER),
+      body: { submissionId: uuidv7() },
+    });
+    expect(refused.status).toBe(422);
+
+    await world.request('POST', base, {
+      token: as(world.actors.ZONE_LEADER),
+      body: { id, unitId, zoneId: null, ...COMPLETE_SHEET, department: 'Maintenance' },
+    });
+    const done = await world.request('POST', `${base}/${id}/submit`, {
+      token: as(world.actors.ZONE_LEADER),
+      body: { submissionId: uuidv7() },
+    });
+    expect(done.status).toBe(200);
+    expect((done.body as KaizenDetail).departmentLabel).toBe('Maintenance');
+  });
+
+  it('refuses a Zone-less Kaizen with no Unit, or in a Unit out of scope', async () => {
+    const send = (body: Record<string, unknown>) =>
+      world.request('POST', base, { token: as(world.actors.ZONE_LEADER), body: { id: uuidv7(), ...body } });
+    expect((await send({ department: 'Stores' })).status).toBe(422);
+    expect((await send({ department: 'Stores', unitId: world.unitB })).status).toBe(404);
+  });
+
+  it("approves a Coordinator's own Kaizen on submit: no one reviews it (R-88)", async () => {
+    const kaizen = await draft(world.actors.COORDINATOR);
+    const done = await world.request('POST', `${base}/${kaizen.id}/submit`, {
+      token: as(world.actors.COORDINATOR),
+      body: { submissionId: uuidv7() },
+    });
+    expect(done.status).toBe(200);
+    const body = done.body as KaizenDetail;
+    expect(body.status).toBe('APPROVED');
+    expect(body.approvedAt).not.toBeNull();
+    expect(body.reviews.map((review) => review.decision)).toEqual(['APPROVED']);
   });
 });
 
@@ -170,25 +231,30 @@ describe('authorization: who reaches what (PART 6, owner 2026-10-07)', () => {
     expect((widened.body as Page<Kaizen>).data).toEqual([]);
   });
 
-  it('only a Zone Leader (or Super Admin) creates, and only in their own Unit', async () => {
-    expect((await create(world.actors.COORDINATOR)).status).toBe(403);
-    expect((await create(world.actors.CONSULTANT)).status).toBe(403);
+  it('a Zone Leader, Coordinator, Consultant or Super Admin creates, and only in their own Unit', async () => {
+    expect((await create(world.actors.COORDINATOR)).status).toBe(201);
+    expect((await create(world.actors.COORDINATOR, {}, world.zoneB)).status).toBe(404);
+    // R-95: a Consultant granted Kaizen files in a Unit they are assigned to (Unit A), not another.
+    expect((await create(world.actors.CONSULTANT)).status).toBe(201);
+    expect((await create(world.actors.CONSULTANT, {}, world.zoneB)).status).toBe(404);
     expect((await create(world.actors.ZONE_LEADER, {}, world.zoneB)).status).toBe(404);
     expect((await create(world.actors.SUPER_ADMIN, {}, world.zoneB)).status).toBe(201);
   });
 
   it('only the author edits, submits or adds a photo; anyone else reads it as absent', async () => {
     const kaizen = await draft(world.actors.ZONE_LEADER);
-    for (const actor of [otherLeader, world.outOfScopeActor, world.actors.SUPER_ADMIN]) {
+    // R-88: a Coordinator holds `kaizen:create` now, so is refused as a non-author, like a Super Admin.
+    // R-95: a Consultant holds `kaizen:create` now too, so is refused as a non-author.
+    for (const actor of [otherLeader, world.outOfScopeActor, world.actors.SUPER_ADMIN, world.actors.COORDINATOR, world.actors.CONSULTANT]) {
       const token = as(actor);
       expect((await world.request('PATCH', `${base}/${kaizen.id}`, { token, body: { machine: 'X' } })).status).toBe(404);
       expect((await submit(actor, kaizen.id)).status).toBe(404);
       expect((await photoIntent(actor, kaizen.id)).status).toBe(404);
     }
-    for (const actor of [world.actors.COORDINATOR, world.actors.CONSULTANT]) {
-      expect((await world.request('PATCH', `${base}/${kaizen.id}`, { token: as(actor), body: { machine: 'X' } })).status).toBe(403);
-      expect((await submit(actor, kaizen.id)).status).toBe(403);
-    }
+    // Nobody's attempt changed it.
+    const after = await world.request('GET', `${base}/${kaizen.id}`, { token: as(world.actors.ZONE_LEADER) });
+    expect((after.body as KaizenDetail).machine).toBe(kaizen.machine);
+    expect((after.body as KaizenDetail).status).toBe('DRAFT');
   });
 
   it('only a Coordinator of the Unit (or Super Admin) reviews', async () => {
@@ -316,6 +382,53 @@ describe('the author’s moves', () => {
     // A late copy of the create that says what the sheet says is a replay, not a conflict.
     expect((await create(world.actors.ZONE_LEADER, { id: kaizen.id, ...COMPLETE_SHEET })).status).toBe(201);
     expect((await create(world.actors.ZONE_LEADER, { id: kaizen.id, machine: 'Other' })).status).toBe(409);
+  });
+
+  it('moves at once never answer 500: submit vs edit, a retried submit, submit vs discard, two photos for one box', async () => {
+    const leader = world.actors.ZONE_LEADER;
+    const token = as(leader);
+    for (let i = 0; i < 3; i++) {
+      // An edit that empties a required field, racing the submit: one of them goes first.
+      const a = await draft(leader);
+      const [s, p] = await Promise.all([
+        submit(leader, a.id),
+        world.request('PATCH', `${base}/${a.id}`, { token, body: { theme: null } }),
+      ]);
+      expect([s.status, p.status].every((x) => [200, 409, 422].includes(x)), JSON.stringify([s.body, p.body])).toBe(true);
+
+      // The same submission twice at once is a replay, never "is DRAFT".
+      const b = await draft(leader);
+      const sid = randomUUID();
+      const same = await Promise.all([submit(leader, b.id, sid), submit(leader, b.id, sid)]);
+      expect(same.map((r) => r.status)).toEqual([200, 200]);
+
+      const c = await draft(leader);
+      const [s2, d] = await Promise.all([
+        submit(leader, c.id),
+        world.request('POST', `${base}/${c.id}/discard`, { token, headers: { 'idempotency-key': randomUUID() } }),
+      ]);
+      // Whichever lands first wins; the other is told why.
+      expect([[200, 409], [409, 204]]).toContainEqual([s2.status, d.status]);
+
+      const e = await draft(leader);
+      const photos = await Promise.all([1, 2, 3].map(() => photoIntent(leader, e.id, randomUUID())));
+      expect(photos.map((r) => r.status)).toEqual([201, 201, 201]);
+    }
+  });
+
+  it('keeps the savings calculator’s lines and working as sent, and a late copy of them is a replay (0068)', async () => {
+    const savingCalc = {
+      lines: [{ type: 'manpower', values: { t: '2', tUnit: 'hr', ops: 2, wage: 800, shift: 12, days: 26, inv: 0 } }],
+      working: 'Saving 1 – Manpower / labour time saved (Soft saving)\n   Per year = Rs 6,933.33 × 12 = Rs 83,200',
+    };
+    const kaizen = await draft(world.actors.ZONE_LEADER, world.zoneA, { ...COMPLETE_SHEET, annualSaving: 83200, savingCalc });
+    expect(kaizen.savingCalc).toEqual(savingCalc);
+    expect((await submit(world.actors.ZONE_LEADER, kaizen.id)).status).toBe(200);
+    // Postgres hands the jsonb back in its own key order; the replay still matches.
+    const replay = await create(world.actors.ZONE_LEADER, { id: kaizen.id, ...COMPLETE_SHEET, annualSaving: 83200, savingCalc });
+    expect(replay.status).toBe(201);
+    expect((await create(world.actors.ZONE_LEADER, { id: kaizen.id, ...COMPLETE_SHEET, annualSaving: 83200, savingCalc: null })).status).toBe(409);
+    expect((await create(world.actors.ZONE_LEADER, { savingCalc: { lines: [{ type: 'nope', values: {} }], working: '' } })).status).toBe(422);
   });
 });
 
@@ -594,7 +707,8 @@ describe('discarding a draft (R-49, owner 2026-10-10)', () => {
   it('only the author, and only a DRAFT', async () => {
     const kaizen = await draft(world.actors.ZONE_LEADER);
     expect((await discard(otherLeader, kaizen.id)).status).toBe(404);
-    expect((await discard(world.actors.COORDINATOR, kaizen.id)).status).toBe(403);
+    expect((await discard(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
+    expect((await discard(world.actors.CONSULTANT, kaizen.id)).status).toBe(404);
 
     const sent = await submitted(world.actors.ZONE_LEADER);
     expect((await discard(world.actors.ZONE_LEADER, sent.id)).status).toBe(409);
@@ -900,5 +1014,115 @@ describe('follow-through (R-69): alerts, waiting, people, sustain checks, the re
     expect([...units]).toEqual([expect.any(String)]);
 
     expect((await world.request('GET', `${base}/register`, { token: as(world.actors.ZONE_LEADER) })).status).toBe(200);
+  });
+});
+
+describe('the author takes a submitted Kaizen back to edit it (R-94, owner 2026-11-30)', () => {
+  function reopen(actor: TestActor, kaizenId: string, key: string | null = randomUUID()) {
+    return world.request('POST', `${base}/${kaizenId}/reopen`, {
+      token: as(actor),
+      ...(key ? { headers: { 'idempotency-key': key } } : {}),
+    });
+  }
+
+  it('twice before review, editing and submitting again each time, and not a third time', async () => {
+    const leader = world.actors.ZONE_LEADER;
+    const kaizen = await submitted(leader);
+    expect((await reopen(leader, kaizen.id, null)).status).toBe(422);
+    const read = await world.request('GET', `${base}/${kaizen.id}`, { token: as(leader) });
+    const firstSubmitted = (read.body as KaizenDetail).submittedAt;
+    expect(firstSubmitted).not.toBeNull();
+
+    for (const round of [1, 2]) {
+      const response = await reopen(leader, kaizen.id);
+      expect(response.status).toBe(200);
+      expect(response.body as KaizenDetail).toMatchObject({ status: 'DRAFT', reopenCount: round });
+      // a draft again: the author edits it, and the first submission date stays
+      expect((response.body as KaizenDetail).submittedAt).toBe(firstSubmitted);
+      const patched = await world.request('PATCH', `${base}/${kaizen.id}`, { token: as(leader), body: { machine: `Press ${round}` } });
+      expect(patched.status).toBe(200);
+      // filed once: it can be edited, not deleted
+      const discard = await world.request('POST', `${base}/${kaizen.id}/discard`, {
+        token: as(leader),
+        headers: { 'idempotency-key': randomUUID() },
+      });
+      expect(discard.status).toBe(409);
+      expect((await submit(leader, kaizen.id)).status).toBe(200);
+    }
+    expect((await reopen(leader, kaizen.id)).status).toBe(409);
+
+    const { rows } = await world.owner.query(
+      `SELECT count(*)::int AS n FROM audit_log WHERE resource_id = $1 AND action = 'kaizen.reopened'`,
+      [kaizen.id],
+    );
+    expect(rows[0].n).toBe(2);
+  });
+
+  it('an approved one too: back to DRAFT, then reviewed and approved again, within the same two', async () => {
+    const leader = world.actors.ZONE_LEADER;
+    const kaizen = await submitted(leader);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    const approvedAt = async () =>
+      ((await world.request('GET', `${base}/${kaizen.id}`, { token: as(leader) })).body as KaizenDetail).approvedAt;
+    const firstApproval = await approvedAt();
+    expect(firstApproval).not.toBeNull();
+
+    const reopened = await reopen(leader, kaizen.id);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body as KaizenDetail).toMatchObject({ status: 'DRAFT', reopenCount: 1, approvedAt: null });
+    // its first approval stays in its history
+    expect((reopened.body as KaizenDetail).reviews.map((r) => r.decision)).toEqual(['APPROVED']);
+
+    expect((await submit(leader, kaizen.id)).status).toBe(200);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    // sustain checks count from the latest approval, not the first
+    const secondApproval = await approvedAt();
+    expect(secondApproval! > firstApproval!).toBe(true);
+    expect((await reopen(leader, kaizen.id)).status).toBe(200);
+    expect((await submit(leader, kaizen.id)).status).toBe(200);
+    expect((await reopen(leader, kaizen.id)).status).toBe(409); // two in all
+  });
+
+  it('only the author, and not once rejected', async () => {
+    const kaizen = await submitted(world.actors.ZONE_LEADER);
+    expect((await reopen(otherLeader, kaizen.id)).status).toBe(404);
+    expect((await reopen(world.actors.COORDINATOR, kaizen.id)).status).toBe(404);
+    expect((await reopen(world.actors.CONSULTANT, kaizen.id)).status).toBe(404);
+
+    const still = await draft(world.actors.ZONE_LEADER);
+    expect((await reopen(world.actors.ZONE_LEADER, still.id)).status).toBe(409);
+
+    expect(
+      (await review(world.actors.COORDINATOR, kaizen.id, { decision: 'REJECTED', comment: 'Not a Kaizen' })).status,
+    ).toBe(200);
+    expect((await reopen(world.actors.ZONE_LEADER, kaizen.id)).status).toBe(409);
+  });
+});
+
+describe('a Consultant granted Kaizen records one (R-95, owner 2026-12-01)', () => {
+  it('files, submits and has it reviewed by the Unit\'s Coordinator, like a Zone Leader', async () => {
+    const consultant = world.actors.CONSULTANT;
+    const kaizen = await draft(consultant);
+    expect(kaizen.unitId).toBe(world.unitA);
+    expect((await submit(consultant, kaizen.id)).status).toBe(200);
+    expect((await review(world.actors.COORDINATOR, kaizen.id, { decision: 'APPROVED' })).status).toBe(200);
+    const read = await world.request('GET', `${base}/${kaizen.id}`, { token: as(consultant) });
+    expect((read.body as KaizenDetail).status).toBe('APPROVED');
+  });
+
+  it('only with Kaizen access, which a Super Admin gives and a Coordinator cannot', async () => {
+    const consultant = world.actors.CONSULTANT;
+    const patch = (actor: TestActor, kaizenAccess: boolean) =>
+      world.request('PATCH', `/api/v1/users/${consultant.userId}`, { token: as(actor), body: { kaizenAccess } });
+    try {
+      expect((await patch(world.actors.SUPER_ADMIN, false)).status).toBe(200);
+      expect((await create(consultant)).status).toBe(403);
+      // A Coordinator manages Zone Leaders only: a Consultant is not theirs to give it to.
+      expect([403, 404, 422]).toContain((await patch(world.actors.COORDINATOR, true)).status);
+      expect((await patch(world.actors.SUPER_ADMIN, true)).status).toBe(200);
+      expect((await create(consultant)).status).toBe(201);
+    } finally {
+      await world.owner.query('UPDATE "user" SET kaizen_access = true WHERE id = $1', [consultant.userId]);
+    }
   });
 });

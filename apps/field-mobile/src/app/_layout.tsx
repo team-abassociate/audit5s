@@ -22,11 +22,13 @@ import { SessionProvider, useSession } from '../lib/session';
 import { SyncProvider, useSync } from '../lib/sync/provider';
 import { StuckPhotosPrompt, SyncStatusBar } from '../components/sync-status-bar';
 import { PhotoBackupPrompt } from '../components/photo-backup-prompt';
+import { PhotoEditHost } from '../components/kaizen-photo-editor';
 import { HeaderTitle } from '../components/ui';
 import { ThemedStatusBar, ThemeProvider } from '../lib/theme-provider';
 import { useTheme } from '../lib/theme';
 import { RouteErrorBoundary } from '../components/route-error-boundary';
 import { leaveScreen } from '../lib/leave-screen';
+import { reloadWebApp, useWebUpdatePending } from '../lib/web-update';
 import { permissionPromptOpen } from '../lib/permission-prompt';
 import { requestPermissionsAtLaunch, useCameraOpen } from '../components/camera-capture';
 import { loadModule } from '../lib/secure-storage';
@@ -74,6 +76,8 @@ function AuthGate() {
   const landed = useRef(false);
   const onTab = segments[0] === '(tabs)' || (segments[0] === 'kaizen' && segments[1] === '(tabs)');
   const { isUpdatePending } = Updates.useUpdates();
+  // `/field` in a browser: a newer release on the server, found when the app is opened again.
+  const webUpdatePending = useWebUpdatePending();
 
   useEffect(() => {
     if (status === 'loading') return;
@@ -201,6 +205,10 @@ function AuthGate() {
   useEffect(() => {
     if (isUpdatePending && safeToRestart) void Updates.reloadAsync();
   }, [isUpdatePending, safeToRestart]);
+  // The same rule in a browser: reload into the new release where a reload loses nothing.
+  useEffect(() => {
+    if (webUpdatePending && safeToRestart) reloadWebApp();
+  }, [webUpdatePending, safeToRestart]);
 
   if (status === 'loading') {
     return (
@@ -223,6 +231,7 @@ function AuthGate() {
       {showBar && <SyncStatusBar />}
       {signedIn && !cameraOpen && <StuckPhotosPrompt />}
       {signedIn && !cameraOpen && <PhotoBackupPrompt />}
+      <PhotoEditHost />
       {/* The sync bar already pads for the status bar; headers below it must not pad again. */}
       <SafeAreaInsetsContext.Provider value={showBar ? { ...insets, top: 0 } : insets}>
         <Stack

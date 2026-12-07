@@ -13,7 +13,7 @@ import type {
   UpdateQuestionTranslationRequest,
 } from '@audit5s/contracts';
 import type { ScopeContext } from '@audit5s/domain';
-import { QUESTIONS_PER_SECTION, S_SECTION_ORDER, TOTAL_QUESTIONS } from '@audit5s/domain';
+import { S_SECTION_ORDER } from '@audit5s/domain';
 import { AppError } from '../../common/errors';
 import { AuditLogService } from '../../common/audit-log/audit-log.service';
 import { DomainEvents } from '../../infrastructure/queue/domain-events';
@@ -56,6 +56,17 @@ export class ChecklistsService {
     request: UpdateChecklistTemplateRequest,
   ): Promise<ChecklistTemplate> {
     const before = await this.getTemplate(scope, templateId);
+    // R-89: hiding takes the department off every phone at its next sync, questions and
+    // all, so it waits until no unfinished audit is using it.
+    if (request.isActive === false && before.isActive) {
+      const open = await this.repository.countOpenAuditsUsingTemplate(scope, templateId);
+      if (open > 0) {
+        throw AppError.conflict(
+          'RESOURCE_IN_USE',
+          `${open} unfinished audit${open === 1 ? ' uses' : 's use'} ${before.name}. Hide it once ${open === 1 ? 'it is' : 'they are'} completed or cancelled.`,
+        );
+      }
+    }
     const updated = await this.repository.updateTemplate(scope, templateId, {
       ...(request.name !== undefined ? { name: request.name } : {}),
       ...(request.description !== undefined ? { description: request.description ?? null } : {}),
@@ -183,7 +194,9 @@ export class ChecklistsService {
   }
 
   /**
-   * `DRAFT → PUBLISHED`, with the 5×10 check (CQ-1) applied one last time.
+   * `DRAFT → PUBLISHED`, with the shape check (CQ-1) applied one last time. A SUPERSEDED or
+   * ARCHIVED version may be published again too (owner, 2026-11-16): that is how a Super
+   * Admin switches a department back to an earlier checklist.
    *
    * The importer already refuses a malformed sheet, and the database refuses a bad
    * `total_questions`. This check is neither of those made redundant: it is the guard on
@@ -192,15 +205,15 @@ export class ChecklistsService {
    */
   async publish(scope: ScopeContext, versionId: string): Promise<ChecklistVersion> {
     const version = await this.getVersion(scope, versionId);
-    if (version.status !== 'DRAFT') {
+    if (version.status === 'PUBLISHED') {
       throw AppError.conflict(
         'CHECKLIST_VERSION_NOT_DRAFT',
-        `Only a draft may be published; this version is ${version.status}`,
+        'This version is already the published one',
       );
     }
 
     const questions = await this.repository.listQuestions(scope, [versionId]);
-    assertFiveByTen(questions, version.questionsPerSection);
+    assertShape(questions);
 
     const result = await this.repository.publish(scope, versionId, scope.actor.userId, (tx) =>
       this.events.emit(tx, {
@@ -218,7 +231,7 @@ export class ChecklistsService {
     if (result.outcome === 'NOT_DRAFT') {
       throw AppError.conflict(
         'CHECKLIST_VERSION_NOT_DRAFT',
-        `Only a draft may be published; this version is ${result.status}`,
+        'This version is already the published one',
       );
     }
 
@@ -262,35 +275,23 @@ export class ChecklistsService {
   }
 }
 
-/** Invariant CQ-1: five sections, ten each, contiguous 1…10. */
-function assertFiveByTen(questions: ChecklistQuestionRow[], questionsPerSection: number): void {
+/** CQ-1, relaxed 2026-11-16: any count per section, but at least one question and no gaps. */
+function assertShape(questions: ChecklistQuestionRow[]): void {
   const problems: string[] = [];
-
-  if (questions.length !== S_SECTION_ORDER.length * questionsPerSection) {
-    problems.push(
-      `${questions.length} questions; ${S_SECTION_ORDER.length * questionsPerSection} are required`,
-    );
-  }
+  if (questions.length === 0) problems.push('it has no questions');
 
   for (const section of S_SECTION_ORDER) {
-    const inSection = questions
+    const orders = questions
       .filter((question) => question.section === section)
-      .sort((a, b) => a.orderInSection - b.orderInSection);
-
-    if (inSection.length !== questionsPerSection) {
-      problems.push(`${section} has ${inSection.length} questions; ${questionsPerSection} required`);
-      continue;
-    }
-    if (!inSection.every((question, index) => question.orderInSection === index + 1)) {
-      problems.push(`${section} order is not contiguous 1…${questionsPerSection}`);
+      .map((question) => question.orderInSection)
+      .sort((x, y) => x - y);
+    if (!orders.every((order, index) => order === index + 1)) {
+      problems.push(`${section} order is not contiguous from 1`);
     }
   }
 
   if (problems.length > 0) {
-    throw AppError.validation(
-      `This version does not have the required ${S_SECTION_ORDER.length}×${QUESTIONS_PER_SECTION} shape ` +
-        `(${TOTAL_QUESTIONS} questions): ${problems.join('; ')}`,
-    );
+    throw AppError.validation(`This version cannot be published: ${problems.join('; ')}`);
   }
 }
 
@@ -308,6 +309,7 @@ function toTemplate(row: ChecklistTemplateRow): ChecklistTemplate {
     updatedAt: row.updatedAt.toISOString(),
     publishedVersionId: row.publishedVersionId,
     publishedVersionNumber: row.publishedVersionNumber,
+    publishedTotalQuestions: row.publishedTotalQuestions,
   };
 }
 

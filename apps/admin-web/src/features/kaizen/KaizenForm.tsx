@@ -10,15 +10,17 @@ import {
   type KaizenPhotoKind,
   type KaizenPhotoUploadIntentResponse,
   type Page,
+  type Unit,
   type Zone,
 } from '@audit5s/contracts';
-import { missingKaizenFields, uuidv7, zoneDisplayLabel } from '@audit5s/domain';
+import { firstYearSaving, formatRupees, kaizenPlace, missingKaizenFields, uuidv7, zoneDisplayLabel } from '@audit5s/domain';
 import { useDocumentTitle } from '@/components/AppShell';
-import { Button, Card, CardHeader, ConfirmDialog, EmptyState, ErrorNotice, Field, Input, Select, Slip, Spinner } from '@/components/ui';
+import { Button, Card, CardHeader, ConfirmDialog, DateInput, EmptyState, ErrorNotice, Field, Input, Select, Slip, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
 import { KAIZEN_PARAMETER_LABEL, KAIZEN_WASTE_LABEL } from '@/lib/labels';
 import { PhotoPicker, putObject, sha256Hex } from '@/lib/photo';
 import { useSession } from '@/lib/session';
+import { SavingCalculator } from './SavingCalculator';
 
 /**
  * New Kaizen and Edit & resubmit on the web: the phone's twelve steps
@@ -35,12 +37,14 @@ import { useSession } from '@/lib/session';
 type Sheet = Required<{ [K in keyof KaizenFields]: Exclude<KaizenFields[K], undefined> }>;
 
 const EMPTY: Sheet = {
+  department: null,
   machine: null,
   lineArea: null,
   implementedOn: null,
   teamMembers: null,
   theme: null,
   target: null,
+  targetDate: null,
   problem5w1h: null,
   rootCause4m: null,
   analysis7qc: null,
@@ -51,6 +55,7 @@ const EMPTY: Sheet = {
   benefits: null,
   annualSaving: null,
   implementationCost: null,
+  savingCalc: null,
   ideaBy: null,
   implementedBy: null,
 };
@@ -61,16 +66,18 @@ function sheetOf(kaizen: KaizenDetail): Sheet {
   return sheet;
 }
 
-type TextKey = Exclude<keyof Sheet, 'wastes' | 'parameters' | 'horizontalDeployment' | 'annualSaving' | 'implementationCost'>;
+type TextKey = Exclude<keyof Sheet, 'wastes' | 'parameters' | 'horizontalDeployment' | 'annualSaving' | 'implementationCost' | 'savingCalc'>;
 
 /** The phone's words (`kaizen-strings.ts`, English), so a step reads the same on both. */
 const LABEL: Record<TextKey | 'annualSaving' | 'implementationCost', string> = {
+  department: 'Department',
   machine: 'Machine',
   lineArea: 'Line / area',
   implementedOn: 'Date of implementation',
   teamMembers: 'Team members',
   theme: 'Theme',
-  target: 'Target & target date (optional)',
+  target: 'Target (optional)',
+  targetDate: 'Target date (optional)',
   problem5w1h: 'Problem [5W1H]',
   countermeasure: 'Countermeasure',
   benefits: 'Benefits, results and saving calculation',
@@ -82,6 +89,7 @@ const LABEL: Record<TextKey | 'annualSaving' | 'implementationCost', string> = {
   implementedBy: 'Implemented by',
 };
 const HINT: Partial<Record<keyof Sheet, string>> = {
+  department: 'Choose a Zone, type a department, or both.',
   teamMembers: 'Names, separated by commas',
   theme: 'One line: what you improved. e.g. Quick-release clamps on the P-04 die',
   problem5w1h: 'What, where, when, who, which and how. e.g. Die change on P-04 takes 40 min because…',
@@ -105,7 +113,7 @@ export function KaizenFormPage({ kaizenId }: { kaizenId?: string }) {
     enabled: kaizenId !== undefined,
   });
 
-  if (!can('kaizen', 'create')) return <EmptyState title="Only a Zone Leader records Kaizens." />;
+  if (!can('kaizen', 'create')) return <EmptyState title="Only Zone Leaders and Coordinators record Kaizens." />;
   if (!kaizenId) return <Form key="new" />;
   if (existing.isLoading) return <Spinner />;
   if (existing.error) return <ErrorNotice error={existing.error} missing="This Kaizen doesn't exist, or isn't yours." />;
@@ -127,24 +135,26 @@ export function KaizenFormPage({ kaizenId }: { kaizenId?: string }) {
   return <Form key={kaizen.id} initial={kaizen} />;
 }
 
-/** The leader's own Zones in their Unit (R-39): the Kaizen is filed under one, and keeps it. */
-function useLeaderZones() {
-  const { user, scope } = useSession();
-  const unitIds = scope?.unitIds ?? [];
-  return useQuery({
-    queryKey: ['leader-zones', user?.id, unitIds.join(',')],
-    queryFn: async () => {
-      const pages = await Promise.all(unitIds.map((unitId) => api.get<Page<Zone>>(`/units/${unitId}/zones?active=true&limit=200`)));
-      return pages.flatMap((page) => page.data).filter((zone) => zone.zoneLeaderId === user?.id);
-    },
-    enabled: Boolean(user),
-  });
-}
-
 function Form({ initial }: { initial?: KaizenDetail }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const zones = useLeaderZones();
+  const { can, scope } = useSession();
+  // R-85: a Super Admin files a Kaizen in any Unit, and picks it. R-95: a Consultant picks one
+  // of the Units they serve. Everyone else has one (M-1).
+  const anyUnit = scope?.role === 'SUPER_ADMIN' || scope?.role === 'CONSULTANT';
+  const [chosenUnit, setChosenUnit] = useState('');
+  const unitId = initial?.unitId ?? (anyUnit ? chosenUnit : (scope?.unitIds[0] ?? ''));
+  const units = useQuery({
+    queryKey: ['units'],
+    queryFn: () => api.get<Page<Unit>>('/units?limit=200'),
+    enabled: anyUnit && !initial,
+  });
+  const unitZones = useQuery({
+    queryKey: ['zones', unitId, 'active'],
+    queryFn: () => api.get<Page<Zone>>(`/units/${unitId}/zones?active=true&limit=200`),
+    enabled: unitId !== '',
+  });
+  const zoneOptions = unitZones.data?.data;
   const [id] = useState(() => initial?.id ?? uuidv7());
   const [zoneId, setZoneId] = useState<string | null>(initial?.zoneId ?? null);
   const [sheet, setSheet] = useState<Sheet>(() => (initial ? sheetOf(initial) : EMPTY));
@@ -160,23 +170,19 @@ function Form({ initial }: { initial?: KaizenDetail }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const status = initial?.status ?? 'DRAFT';
 
-  useEffect(() => {
-    if (zoneId === null && zones.data?.[0]) setZoneId(zones.data[0].id);
-  }, [zoneId, zones.data]);
-
   // The latest sheet, for a save that was queued before the last keystroke.
-  const latest = useRef({ sheet, zoneId });
-  latest.current = { sheet, zoneId };
+  const latest = useRef({ sheet, zoneId, unitId });
+  latest.current = { sheet, zoneId, unitId };
   const inFlight = useRef<Promise<void> | null>(null);
 
   const save = useCallback(async (): Promise<void> => {
     // One save at a time, then one more with whatever changed meanwhile.
     while (inFlight.current) await inFlight.current;
-    const { sheet: body, zoneId: zone } = latest.current;
-    if (!zone) throw new Error('Choose the Zone this Kaizen is for.');
+    const { sheet: body, zoneId: zone, unitId: unit } = latest.current;
+    if (!unit) throw new Error('Choose the Unit this Kaizen is for.');
     setSaveState('saving');
     const run = api
-      .post<KaizenDetail>('/kaizens', { id, zoneId: zone, ...body }, uuidv7())
+      .post<KaizenDetail>('/kaizens', { id, zoneId: zone, unitId: unit, ...body }, uuidv7())
       .then((saved) => {
         setOnServer(true);
         setSaveError(null);
@@ -200,15 +206,20 @@ function Form({ initial }: { initial?: KaizenDetail }) {
     if (saveState !== 'dirty') return;
     const timer = setTimeout(() => void save().catch(() => undefined), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [sheet, saveState, save]);
+  }, [sheet, zoneId, saveState, save]);
 
   const set = <K extends keyof Sheet>(key: K, value: Sheet[K]) => {
     setSheet((previous) => ({ ...previous, [key]: value }));
     setSaveState('dirty');
   };
 
-  const missing = new Set<string>(missingKaizenFields(sheet));
-  const errorFor = (key: keyof Sheet) => (showMissing && missing.has(key) ? 'Fill this in.' : undefined);
+  const missing = new Set<string>(missingKaizenFields({ ...sheet, zoneId }));
+  const errorFor = (key: keyof Sheet) =>
+    !showMissing
+      ? undefined
+      : key === 'department'
+        ? missing.has('zoneOrDepartment') ? 'Choose a Zone or type a department.' : undefined
+        : missing.has(key) ? 'Fill this in.' : undefined;
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -218,7 +229,8 @@ function Form({ initial }: { initial?: KaizenDetail }) {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['kaizens'] });
       await queryClient.invalidateQueries({ queryKey: ['kaizen', id] });
-      void navigate({ to: '/kaizen', search: { submitted: status === 'SENT_BACK' ? 'again' : 'new' } as never });
+      if (can('kaizen', 'review')) void navigate({ to: '/kaizen/list', search: { kaizen: id } as never });
+      else void navigate({ to: '/kaizen', search: { submitted: status === 'SENT_BACK' ? 'again' : 'new' } as never });
     },
   });
 
@@ -230,20 +242,43 @@ function Form({ initial }: { initial?: KaizenDetail }) {
     },
   });
 
-  if (zones.isLoading) return <Spinner />;
-  if (zones.error) return <ErrorNotice error={zones.error} />;
-  if (!initial && (zones.data?.length ?? 0) === 0) {
-    return <EmptyState title="You don't lead a Zone yet.">A Kaizen is filed under your Zone. Ask your Coordinator to make you a Zone's leader.</EmptyState>;
+  if (units.isLoading) return <Spinner />;
+  const loadError = units.error ?? unitZones.error;
+  if (loadError) return <ErrorNotice error={loadError} />;
+  if (scope?.role === 'CONSULTANT' && !initial && (units.data?.data.length ?? 0) === 0) {
+    return (
+      <EmptyState title="No Unit to file in.">
+        A Kaizen belongs to a Unit you serve. Ask the Super Admin to assign you to one.
+      </EmptyState>
+    );
+  }
+  if (anyUnit && !initial && (units.data?.data.length ?? 0) === 0) {
+    return (
+      <EmptyState
+        title="No Units yet."
+        action={
+          <Link to="/kaizen/units" className="gb-btn gb-btn--primary">
+            Add a Unit
+          </Link>
+        }
+      >
+        A Kaizen belongs to a Unit. Add the Unit first.
+      </EmptyState>
+    );
+  }
+  if (!anyUnit && !unitId) {
+    return <EmptyState title="You aren't in a Unit yet.">A Kaizen belongs to a Unit. Ask your Coordinator to add you to one.</EmptyState>;
   }
 
-  const zone = zones.data?.find((z) => z.id === zoneId);
   const reason = status === 'SENT_BACK' ? initial?.latestReview : null;
-  const stepsLeft = KAIZEN_STEP_ITEMS.filter((step) => step.items.some((item) => missing.has(item))).length;
+  const stepsLeft =
+    KAIZEN_STEP_ITEMS.filter((step) => step.items.some((item) => missing.has(item))).length +
+    (missing.has('zoneOrDepartment') ? 1 : 0);
 
   const text = (key: TextKey) => (
     <Field key={key} label={LABEL[key]} {...(HINT[key] ? { hint: HINT[key] } : {})} {...(errorFor(key) ? { error: errorFor(key)! } : {})}>
-      {key === 'implementedOn' ? (
-        <Input type="date" value={sheet.implementedOn ?? ''} onChange={(event) => set('implementedOn', event.target.value || null)} />
+      {key === 'implementedOn' || key === 'targetDate' ? (
+        <DateInput value={sheet[key] ?? ''} onChange={(event) => set(key, event.target.value || null)} />
       ) : LONG.has(key) ? (
         <textarea className="gb-input" rows={3} maxLength={4000} value={sheet[key] ?? ''} onChange={(event) => set(key, event.target.value || null)} />
       ) : (
@@ -261,10 +296,68 @@ function Form({ initial }: { initial?: KaizenDetail }) {
           const raw = event.target.value.replace(/[,₹\s]/g, '');
           if (raw === '') set(key, null);
           else if (/^\d{0,12}(\.\d{0,2})?$/.test(raw)) set(key, Number(raw));
+          else return;
+          // A saving typed by hand no longer matches the phone calculator's working.
+          if (key === 'annualSaving') set('savingCalc', null);
         }}
       />
     </Field>
   );
+
+  const filing = (
+    <Card>
+      <CardHeader
+        title={initial ? `${initial.kaizenNo} · ${status === 'SENT_BACK' ? 'Edit & resubmit' : 'Draft'}` : 'New Kaizen'}
+        description="Each field is saved as you go. Photos are optional."
+      />
+      <div className="grid gap-4 p-4 sm:grid-cols-2">
+        {anyUnit && !initial ? (
+          <Field label="Unit">
+            <Select
+              value={chosenUnit}
+              disabled={onServer}
+              onChange={(event) => {
+                setChosenUnit(event.target.value);
+                setZoneId(null);
+              }}
+            >
+              <option value="">Choose a Unit</option>
+              {units.data?.data.map((unit) => (
+                <option key={unit.id} value={unit.id}>
+                  {unit.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
+        <Field label="Zone">
+          <Select
+            value={zoneId ?? ''}
+            disabled={unitId === ''}
+            onChange={(event) => {
+              setZoneId(event.target.value || null);
+              setSaveState('dirty');
+            }}
+          >
+            <option value="">{unitZones.isLoading ? 'Loading…' : 'No zone'}</option>
+            {/* Its own Zone stays on the list, even if since archived. */}
+            {initial?.zoneId && !zoneOptions?.some((z) => z.id === initial.zoneId) ? (
+              <option value={initial.zoneId}>{kaizenPlace(initial)}</option>
+            ) : null}
+            {zoneOptions?.map((z) => (
+              <option key={z.id} value={z.id}>
+                {zoneDisplayLabel(z.code, z.name)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {unitId !== '' ? text('department') : null}
+      </div>
+    </Card>
+  );
+
+  // The sheet opens once it has somewhere to be filed: autosave needs the Unit.
+  if (!unitId) return <div className="space-y-4 pb-24">{filing}</div>;
 
   return (
     <div className="space-y-4 pb-24">
@@ -272,28 +365,7 @@ function Form({ initial }: { initial?: KaizenDetail }) {
         <Slip title={`Sent back by ${reason.reviewerName}`}>{reason.comment ?? 'Fix it and resubmit.'}</Slip>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title={initial ? `${initial.kaizenNo} · ${status === 'SENT_BACK' ? 'Edit & resubmit' : 'Draft'}` : 'New Kaizen'}
-          description="Each field is saved as you go. Photos are optional."
-        />
-        <div className="grid gap-4 p-4 sm:grid-cols-2">
-          <Field label="Zone">
-            {initial ? (
-              <Input value={zoneDisplayLabel(initial.zoneCode, initial.zoneName)} disabled />
-            ) : (
-              <Select value={zoneId ?? ''} disabled={onServer} onChange={(event) => setZoneId(event.target.value)}>
-                {zones.data?.map((z) => (
-                  <option key={z.id} value={z.id}>
-                    {zoneDisplayLabel(z.code, z.name)}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          {zone || initial ? null : <p className="text-sm text-ink-2">Choose the Zone this Kaizen is for.</p>}
-        </div>
-      </Card>
+      {filing}
 
       <Step n={1} title="Kaizen details" state={stepState(['machine', 'lineArea', 'implementedOn'], missing, sheet)}>
         <div className="grid gap-4 sm:grid-cols-3">{(['machine', 'lineArea', 'implementedOn'] as const).map(text)}</div>
@@ -301,9 +373,12 @@ function Form({ initial }: { initial?: KaizenDetail }) {
       <Step n={2} title="Team members" state={stepState(['teamMembers'], missing, sheet)}>
         {text('teamMembers')}
       </Step>
-      <Step n={3} title="Kaizen theme" state={stepState(['theme', 'target'], missing, sheet)}>
+      <Step n={3} title="Kaizen theme" state={stepState(['theme', 'target', 'targetDate'], missing, sheet)}>
         {text('theme')}
-        {text('target')}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="sm:col-span-2">{text('target')}</div>
+          {text('targetDate')}
+        </div>
       </Step>
       <Step n={4} title="Problem" state={stepState(['problem5w1h'], missing, sheet)}>
         {text('problem5w1h')}
@@ -368,10 +443,39 @@ function Form({ initial }: { initial?: KaizenDetail }) {
       </Step>
       <Step n={11} title="Benefits / saving" state={stepState(['benefits', 'annualSaving', 'implementationCost'], missing, sheet)}>
         {text('benefits')}
+        <SavingCalculator
+          initial={sheet.savingCalc?.lines ?? null}
+          initialCost={sheet.implementationCost}
+          onUse={({ annualSaving, implementationCost, savingCalc }) => {
+            set('annualSaving', annualSaving);
+            set('implementationCost', implementationCost);
+            set('savingCalc', savingCalc);
+          }}
+        />
         <div className="grid gap-4 sm:grid-cols-2">
           {rupees('annualSaving')}
           {rupees('implementationCost')}
         </div>
+        {sheet.annualSaving !== null ? (
+          // The cost is paid once (owner, 2026-11-30): it comes off the first year only.
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="gb-label">Saving in the first year</dt>
+              <dd className="gb-data font-semibold text-ink">{formatRupees(firstYearSaving(sheet.annualSaving, sheet.implementationCost))}</dd>
+              <dd className="text-xs text-ink-2">Annual saving − cost of implementation</dd>
+            </div>
+            <div>
+              <dt className="gb-label">Saving from the second year on</dt>
+              <dd className="gb-data font-semibold text-ink">{formatRupees(sheet.annualSaving)}</dd>
+              <dd className="text-xs text-ink-2">The annual saving: the cost is paid only once</dd>
+            </div>
+          </dl>
+        ) : null}
+        {sheet.savingCalc ? (
+          <Field label="How the saving was worked out">
+            <pre className="whitespace-pre-wrap text-sm text-ink-2">{sheet.savingCalc.working}</pre>
+          </Field>
+        ) : null}
       </Step>
       <Step n={12} title="Root cause & people" state={stepState(['rootCause4m', 'analysis7qc', 'ideaBy', 'implementedBy'], missing, sheet)}>
         {text('rootCause4m')}
@@ -390,7 +494,8 @@ function Form({ initial }: { initial?: KaizenDetail }) {
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
-          {onServer && status === 'DRAFT' ? (
+          {/* R-94: a Kaizen taken back after submitting was filed: it is edited, not deleted. */}
+          {onServer && status === 'DRAFT' && !initial?.submittedAt ? (
             <Button variant="secondary" onClick={() => setConfirmDelete(true)}>
               Delete draft
             </Button>
@@ -412,7 +517,7 @@ function Form({ initial }: { initial?: KaizenDetail }) {
       </div>
       {showMissing && missing.size > 0 ? (
         <p className="gb-notice" role="alert">
-          {missing.size} required {missing.size === 1 ? 'item is' : 'items are'} empty: {[...missing].map((key) => LABEL[key as TextKey] ?? 'Use on other machines?').join(', ')}.
+          {missing.size} required {missing.size === 1 ? 'item is' : 'items are'} empty: {[...missing].map((key) => (key === 'zoneOrDepartment' ? 'Zone or department' : (LABEL[key as TextKey] ?? 'Use on other machines?'))).join(', ')}.
         </p>
       ) : null}
       {saveState === 'error' ? <ErrorNotice error={saveError} /> : null}
@@ -437,7 +542,7 @@ function Form({ initial }: { initial?: KaizenDetail }) {
 const KAIZEN_STEP_ITEMS: { items: (keyof Sheet)[] }[] = [
   { items: ['machine', 'lineArea', 'implementedOn'] },
   { items: ['teamMembers'] },
-  { items: ['theme', 'target'] },
+  { items: ['theme', 'target', 'targetDate'] },
   { items: ['problem5w1h'] },
   { items: ['countermeasure'] },
   { items: ['horizontalDeployment'] },

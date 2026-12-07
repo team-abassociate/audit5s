@@ -17,12 +17,14 @@ import type { AppLanguage } from './language';
 
 /** The sheet's text fields, as the form and the detail label them. */
 export type KaizenTextField =
+  | 'department'
   | 'machine'
   | 'lineArea'
   | 'implementedOn'
   | 'teamMembers'
   | 'theme'
   | 'target'
+  | 'targetDate'
   | 'problem5w1h'
   | 'countermeasure'
   | 'benefits'
@@ -83,6 +85,11 @@ export interface KaizenStrings {
   coordinator: string;
   editResubmit: string;
   continueDraft: string;
+  /** R-94: take a submitted Kaizen back to edit it; `left` is how many edits remain. */
+  reopen: (left: number) => string;
+  reopenHint: string;
+  reopenApprovedHint: string;
+  reopenUsed: string;
   notOnPhone: string;
   keep: string;
   close: string;
@@ -131,9 +138,18 @@ export interface KaizenStrings {
   field: Record<KaizenTextField, string>;
   /** Under a box: what to write, in the leader's words. An error replaces it. */
   hint: Partial<Record<KaizenTextField, string>>;
+  /** Under an optional date picked from the calendar: empties it. */
+  clearDate: string;
+  /** Under the two rupee boxes once the calculator fills them: why they cannot be typed in. */
+  fromCalculator: string;
   beforeHint: string;
   afterHint: string;
   zone: string;
+  /** The form's two either-or filing boxes (R-88). */
+  zoneOptional: string;
+  noZoneChoice: string;
+  zoneOrDepartment: string;
+  zoneOrDepartmentError: string;
   waste: Record<KaizenWaste, string>;
   parameter: Record<KaizenParameter, string>;
   horizontalQuestion: string;
@@ -147,6 +163,21 @@ export interface KaizenStrings {
   retakePhoto: string;
   fromGallery: string;
   removePhoto: string;
+  /** The photo editor. */
+  editPhoto: string;
+  highlight: string;
+  erase: string;
+  eraseHint: string;
+  eraseNothing: string;
+  crop: string;
+  applyCrop: string;
+  rotate: string;
+  undo: string;
+  usePhoto: string;
+  cancelPhoto: string;
+  markerYellow: string;
+  markerRed: string;
+  editFailed: string;
   removePhotoQuestion: (kind: 'BEFORE' | 'AFTER') => string;
   cameraPrompt: (kind: 'BEFORE' | 'AFTER') => string;
   requiredError: string;
@@ -157,7 +188,42 @@ export interface KaizenStrings {
   readyToSubmit: string;
   savedAsYouGo: string;
   noZone: string;
+  unit: string;
+  chooseFiling: string;
+  noUnits: string;
+  newUnit: string;
+  newPerson: string;
   badSaving: string;
+  /** The phone could not save the Kaizen to its own storage. */
+  notSaved: string;
+  /** The savings calculator in the Benefits step. Its saving types and inputs are English (domain). */
+  calc: {
+    open: string;
+    edit: string;
+    intro: string;
+    type: string;
+    add: string;
+    remove: string;
+    /** The picker's own label, inside the highlighted "add a saving" box. */
+    addPick: string;
+    addPlaceholder: string;
+    missing: string;
+    total: string;
+    /** The total once a Kaizen has more than one saving, so it reads as their sum. */
+    totalOf: (count: number) => string;
+    cost: string;
+    use: string;
+    close: string;
+    working: string;
+    tableKaizen: string;
+    tableAnnual: string;
+    tableCost: string;
+    tableTotal: string;
+    firstYear: string;
+    firstYearHint: string;
+    laterYears: string;
+    laterYearsHint: string;
+  };
   submittedNote: string;
 
   // the Coordinator (step 6)
@@ -265,6 +331,10 @@ const EN: KaizenStrings = {
   coordinator: 'Coordinator',
   editResubmit: 'Edit & resubmit',
   continueDraft: 'Continue draft',
+  reopen: (left) => `Edit Kaizen (${left} ${left === 1 ? 'edit' : 'edits'} left)`,
+  reopenHint: 'Found a mistake? Edit it and submit again. Your Coordinator sees it once you resubmit.',
+  reopenApprovedHint: 'Found a mistake? Edit it and submit again. It is approved already: after you resubmit, it goes back to your Coordinator to approve again.',
+  reopenUsed: 'This Kaizen has been edited twice after submitting, so it cannot be edited again.',
   notOnPhone: 'This Kaizen is not on this phone.',
   keep: 'Keep',
   close: 'Close',
@@ -321,23 +391,28 @@ const EN: KaizenStrings = {
     people: 'Root cause & people',
   },
   field: {
+    department: 'Department',
     machine: 'Machine',
     lineArea: 'Line / area',
     implementedOn: 'Date of implementation',
     teamMembers: 'Team members',
     theme: 'Theme',
-    target: 'Target & target date (optional)',
+    target: 'Target (optional)',
+    targetDate: 'Target date (optional)',
     problem5w1h: 'Problem [5W1H]',
     countermeasure: 'Countermeasure',
     benefits: 'Benefits, results and saving calculation',
-    annualSaving: 'Annual cost saving, ₹ (optional)',
-    implementationCost: 'Cost to implement, ₹ (optional)',
+    annualSaving: 'Annual cost saving, ₹',
+    implementationCost: 'Cost to implement, ₹',
     rootCause4m: 'Root cause [4M]',
     analysis7qc: 'Analysis [7 QC tools] (optional)',
     ideaBy: 'Idea given by',
     implementedBy: 'Implemented by',
   },
+  clearDate: 'Clear date',
+  fromCalculator: 'From the calculator. Change the calculation to change it.',
   hint: {
+    department: 'Choose a Zone, type a department, or both.',
     teamMembers: 'Names, separated by commas',
     theme: 'One line: what you improved. e.g. Quick-release clamps on the P-04 die',
     problem5w1h: 'What, where, when, who, which and how. e.g. Die change on P-04 takes 40 min because…',
@@ -349,6 +424,10 @@ const EN: KaizenStrings = {
   beforeHint: 'Optional. Take one now or pick one from the gallery: an earlier photo is fine if the problem was already fixed.',
   afterHint: 'Optional. The same view as the before photo, after the fix. Take one now or pick one from the gallery.',
   zone: 'Zone',
+  zoneOptional: 'Zone',
+  noZoneChoice: 'No zone',
+  zoneOrDepartment: 'Zone or department',
+  zoneOrDepartmentError: 'Choose a Zone or type a department.',
   waste: {
     DEFECTS: 'Defects',
     OVERPRODUCTION: 'Overproduction',
@@ -378,6 +457,20 @@ const EN: KaizenStrings = {
   retakePhoto: 'Retake photo',
   fromGallery: 'From gallery',
   removePhoto: 'Remove photo',
+  editPhoto: 'Edit photo',
+  highlight: 'Highlight',
+  erase: 'Erase',
+  eraseHint: 'Tap a mark to remove it.',
+  eraseNothing: 'No marks to remove. Marks kept before this update are part of the photo: retake it to start clean.',
+  crop: 'Crop',
+  applyCrop: 'Apply crop',
+  rotate: 'Rotate',
+  undo: 'Undo',
+  usePhoto: 'Use photo',
+  cancelPhoto: 'Cancel',
+  markerYellow: 'Yellow highlighter',
+  markerRed: 'Red pen',
+  editFailed: 'The photo could not be changed. Try again.',
   removePhotoQuestion: (kind) =>
     kind === 'BEFORE'
       ? 'Remove the before photo? If the problem is already fixed, it cannot be photographed again.'
@@ -389,8 +482,39 @@ const EN: KaizenStrings = {
   requiredLeft: (n) => `${n} required left`,
   readyToSubmit: 'Ready to submit',
   savedAsYouGo: 'Each field is saved on this phone as you go, and sent when there is signal.',
-  noZone: 'No Zone of yours is on this phone yet. Sync, or ask your Coordinator.',
+  noZone: 'Your Unit is not on this phone yet. Sync, or ask your Coordinator.',
+  unit: 'Unit',
+  chooseFiling: 'Which Unit is this Kaizen for?',
+  noUnits: 'No Units yet. Add one first.',
+  newUnit: 'New Unit',
+  newPerson: 'New person',
   badSaving: 'Enter the saving in rupees, digits only.',
+  notSaved: 'This phone could not save the Kaizen. Try again; if it keeps failing, send a screenshot of this message to your Coordinator.',
+  calc: {
+    open: 'Calculate the saving',
+    edit: 'Change the calculation',
+    intro: 'Pick what the Kaizen saved and fill in the numbers. The working is kept with the Kaizen, so the reviewer can see it.',
+    type: 'What did it save?',
+    add: 'Add another saving',
+    remove: 'Remove this saving',
+    addPick: 'Type of saving',
+    addPlaceholder: 'Tap to choose: manpower, material, defects…',
+    missing: 'Still to fill:',
+    total: 'Total annual saving',
+    totalOf: (count) => `Total of ${count} savings, per year`,
+    cost: 'Cost of implementation, ₹ (one-time)',
+    use: 'Use this saving',
+    close: 'Close',
+    working: 'How the saving was worked out',
+    tableKaizen: 'Kaizen',
+    tableAnnual: 'Annual Saving',
+    tableCost: 'Cost of implementation',
+    tableTotal: 'Total annual saving',
+    firstYear: 'Saving in the first year',
+    firstYearHint: 'Annual saving − cost of implementation',
+    laterYears: 'Saving from the second year on',
+    laterYearsHint: 'The annual saving: the cost is paid only once',
+  },
   submittedNote: 'Submitted. It reaches your Coordinator when there is signal.',
 
   kaizens: 'Kaizens',
@@ -493,6 +617,10 @@ const HI: KaizenStrings = {
   coordinator: 'कोऑर्डिनेटर',
   editResubmit: 'सुधारें और फिर से जमा करें',
   continueDraft: 'मसौदा जारी रखें',
+  reopen: (left) => `काइज़ेन बदलें (${left} बार बाकी)`,
+  reopenHint: 'कोई गलती मिली? उसे सुधारें और फिर से जमा करें। दोबारा जमा करने पर कोऑर्डिनेटर इसे देखेंगे।',
+  reopenApprovedHint: 'कोई गलती मिली? उसे सुधारें और फिर से जमा करें। यह मंज़ूर हो चुका है: दोबारा जमा करने पर यह फिर से मंज़ूरी के लिए कोऑर्डिनेटर के पास जाएगा।',
+  reopenUsed: 'यह काइज़ेन जमा करने के बाद दो बार बदला जा चुका है, अब इसे और नहीं बदला जा सकता।',
   notOnPhone: 'यह काइज़ेन इस फ़ोन पर नहीं है।',
   keep: 'रहने दें',
   close: 'बंद करें',
@@ -549,23 +677,28 @@ const HI: KaizenStrings = {
     people: 'मूल कारण और लोग',
   },
   field: {
+    department: 'विभाग',
     machine: 'मशीन',
     lineArea: 'लाइन / क्षेत्र',
     implementedOn: 'लागू करने की तारीख',
     teamMembers: 'टीम सदस्य',
     theme: 'विषय',
-    target: 'लक्ष्य और लक्ष्य तारीख (वैकल्पिक)',
+    target: 'लक्ष्य (वैकल्पिक)',
+    targetDate: 'लक्ष्य तारीख (वैकल्पिक)',
     problem5w1h: 'समस्या [5W1H]',
     countermeasure: 'उपाय',
     benefits: 'लाभ, परिणाम और बचत की गणना',
-    annualSaving: 'वार्षिक बचत, ₹ (वैकल्पिक)',
-    implementationCost: 'लागू करने की लागत, ₹ (वैकल्पिक)',
+    annualSaving: 'वार्षिक बचत, ₹',
+    implementationCost: 'लागू करने की लागत, ₹',
     rootCause4m: 'मूल कारण [4M]',
     analysis7qc: 'विश्लेषण [7 QC tools] (वैकल्पिक)',
     ideaBy: 'विचार किसका था',
     implementedBy: 'किसने लागू किया',
   },
+  clearDate: 'तारीख हटाएँ',
+  fromCalculator: 'कैलकुलेटर से। इसे बदलने के लिए गणना बदलें।',
   hint: {
+    department: 'ज़ोन चुनें, विभाग लिखें, या दोनों।',
     teamMembers: 'नाम, अल्पविराम से अलग',
     theme: 'एक पंक्ति: आपने क्या सुधारा। जैसे P-04 डाई पर क्विक-रिलीज़ क्लैंप',
     problem5w1h: 'क्या, कहाँ, कब, कौन, कौन-सा और कैसे। जैसे P-04 पर डाई बदलने में 40 मिनट लगते हैं क्योंकि…',
@@ -577,6 +710,10 @@ const HI: KaizenStrings = {
   beforeHint: 'वैकल्पिक। अभी फ़ोटो लें या गैलरी से चुनें: समस्या पहले ही ठीक हो गई हो तो पुरानी फ़ोटो भी चलेगी।',
   afterHint: 'वैकल्पिक। सुधार के बाद वही दृश्य। अभी फ़ोटो लें या गैलरी से चुनें।',
   zone: 'ज़ोन',
+  zoneOptional: 'ज़ोन',
+  noZoneChoice: 'कोई ज़ोन नहीं',
+  zoneOrDepartment: 'ज़ोन या विभाग',
+  zoneOrDepartmentError: 'ज़ोन चुनें या विभाग लिखें।',
   waste: {
     DEFECTS: 'दोष',
     OVERPRODUCTION: 'अधिक उत्पादन',
@@ -606,6 +743,20 @@ const HI: KaizenStrings = {
   retakePhoto: 'फिर से फ़ोटो लें',
   fromGallery: 'गैलरी से',
   removePhoto: 'फ़ोटो हटाएँ',
+  editPhoto: 'फ़ोटो संपादित करें',
+  highlight: 'हाइलाइट',
+  erase: 'मिटाएँ',
+  eraseHint: 'निशान हटाने के लिए उस पर टैप करें।',
+  eraseNothing: 'हटाने के लिए कोई निशान नहीं। इस अपडेट से पहले रखे गए निशान फ़ोटो का हिस्सा हैं: साफ़ शुरुआत के लिए फ़ोटो दोबारा लें।',
+  crop: 'क्रॉप',
+  applyCrop: 'क्रॉप लागू करें',
+  rotate: 'घुमाएँ',
+  undo: 'पहले जैसा करें',
+  usePhoto: 'यह फ़ोटो रखें',
+  cancelPhoto: 'रद्द करें',
+  markerYellow: 'पीला हाइलाइटर',
+  markerRed: 'लाल पेन',
+  editFailed: 'फ़ोटो नहीं बदली जा सकी। फिर से कोशिश करें।',
   removePhotoQuestion: (kind) =>
     kind === 'BEFORE'
       ? 'पहले वाली फ़ोटो हटाएँ? समस्या ठीक हो चुकी है तो इसकी फ़ोटो दोबारा नहीं ली जा सकती।'
@@ -617,8 +768,39 @@ const HI: KaizenStrings = {
   requiredLeft: (n) => `${n} आवश्यक बाकी`,
   readyToSubmit: 'जमा करने के लिए तैयार',
   savedAsYouGo: 'हर जानकारी इसी फ़ोन पर तुरंत सहेजी जाती है और सिग्नल मिलने पर भेजी जाती है।',
-  noZone: 'आपका कोई ज़ोन अभी इस फ़ोन पर नहीं है। सिंक करें, या कोऑर्डिनेटर से पूछें।',
+  noZone: 'आपकी यूनिट अभी इस फ़ोन पर नहीं है। सिंक करें, या कोऑर्डिनेटर से पूछें।',
+  unit: 'यूनिट',
+  chooseFiling: 'यह काइज़ेन किस यूनिट के लिए है?',
+  noUnits: 'अभी कोई यूनिट नहीं। पहले एक जोड़ें।',
+  newUnit: 'नई यूनिट',
+  newPerson: 'नया व्यक्ति',
   badSaving: 'बचत रुपयों में लिखें, केवल अंक।',
+  notSaved: 'यह फ़ोन काइज़ेन सहेज नहीं सका। फिर से कोशिश करें; बार-बार ऐसा हो तो इस संदेश का स्क्रीनशॉट अपने कोऑर्डिनेटर को भेजें।',
+  calc: {
+    open: 'बचत की गणना करें',
+    edit: 'गणना बदलें',
+    intro: 'काइज़ेन से क्या बचा, वह चुनें और अंक भरें। गणना काइज़ेन के साथ रखी जाती है, ताकि समीक्षक उसे देख सकें।',
+    type: 'किस चीज़ की बचत हुई?',
+    add: 'एक और बचत जोड़ें',
+    remove: 'यह बचत हटाएँ',
+    addPick: 'बचत का प्रकार',
+    addPlaceholder: 'चुनने के लिए टैप करें: मैनपावर, मटीरियल, दोष…',
+    missing: 'अभी भरना है:',
+    total: 'कुल वार्षिक बचत',
+    totalOf: (count) => `${count} बचतों का कुल, प्रति वर्ष`,
+    cost: 'लागू करने की लागत, ₹ (एक बार)',
+    use: 'यह बचत लें',
+    close: 'बंद करें',
+    working: 'बचत की गणना कैसे हुई',
+    tableKaizen: 'काइज़ेन',
+    tableAnnual: 'वार्षिक बचत',
+    tableCost: 'लागू करने की लागत',
+    tableTotal: 'कुल वार्षिक बचत',
+    firstYear: 'पहले साल की बचत',
+    firstYearHint: 'वार्षिक बचत − लागू करने की लागत',
+    laterYears: 'दूसरे साल से बचत',
+    laterYearsHint: 'वार्षिक बचत: लागत सिर्फ़ एक बार लगती है',
+  },
   submittedNote: 'जमा हो गया। सिग्नल मिलने पर यह आपके कोऑर्डिनेटर तक पहुँचेगा।',
 
   kaizens: 'काइज़ेन',
@@ -721,6 +903,10 @@ const MR: KaizenStrings = {
   coordinator: 'कोऑर्डिनेटर',
   editResubmit: 'दुरुस्त करा आणि पुन्हा सादर करा',
   continueDraft: 'मसुदा पुढे भरा',
+  reopen: (left) => `काइझेन बदला (${left} वेळा बाकी)`,
+  reopenHint: 'काही चूक दिसली? ती दुरुस्त करा आणि पुन्हा सादर करा. पुन्हा सादर केल्यावर कोऑर्डिनेटर ते पाहतील.',
+  reopenApprovedHint: 'काही चूक दिसली? ती दुरुस्त करा आणि पुन्हा सादर करा. हे मंजूर झाले आहे: पुन्हा सादर केल्यावर ते पुन्हा मंजुरीसाठी कोऑर्डिनेटरकडे जाईल.',
+  reopenUsed: 'हे काइझेन सादर केल्यानंतर दोनदा बदलले आहे, आता ते पुन्हा बदलता येणार नाही.',
   notOnPhone: 'हे कायझेन या फोनवर नाही.',
   keep: 'राहू द्या',
   close: 'बंद करा',
@@ -777,23 +963,28 @@ const MR: KaizenStrings = {
     people: 'मूळ कारण आणि लोक',
   },
   field: {
+    department: 'विभाग',
     machine: 'मशीन',
     lineArea: 'लाइन / विभाग',
     implementedOn: 'अंमलबजावणीची तारीख',
     teamMembers: 'टीम सदस्य',
     theme: 'विषय',
-    target: 'लक्ष्य आणि लक्ष्य तारीख (ऐच्छिक)',
+    target: 'लक्ष्य (ऐच्छिक)',
+    targetDate: 'लक्ष्य तारीख (ऐच्छिक)',
     problem5w1h: 'समस्या [5W1H]',
     countermeasure: 'उपाय',
     benefits: 'फायदे, परिणाम आणि बचतीची गणना',
-    annualSaving: 'वार्षिक बचत, ₹ (ऐच्छिक)',
-    implementationCost: 'अंमलबजावणीचा खर्च, ₹ (ऐच्छिक)',
+    annualSaving: 'वार्षिक बचत, ₹',
+    implementationCost: 'अंमलबजावणीचा खर्च, ₹',
     rootCause4m: 'मूळ कारण [4M]',
     analysis7qc: 'विश्लेषण [7 QC tools] (ऐच्छिक)',
     ideaBy: 'कल्पना कोणाची',
     implementedBy: 'अंमलबजावणी कोणी केली',
   },
+  clearDate: 'तारीख काढा',
+  fromCalculator: 'कॅल्क्युलेटरमधून. हे बदलण्यासाठी गणना बदला.',
   hint: {
+    department: 'झोन निवडा, विभाग लिहा, किंवा दोन्ही.',
     teamMembers: 'नावे, स्वल्पविरामाने वेगळी',
     theme: 'एका ओळीत: तुम्ही काय सुधारले. उदा. P-04 डायवर क्विक-रिलीज क्लॅम्प',
     problem5w1h: 'काय, कुठे, केव्हा, कोण, कोणते आणि कसे. उदा. P-04 वर डाय बदलायला 40 मिनिटे लागतात कारण…',
@@ -805,6 +996,10 @@ const MR: KaizenStrings = {
   beforeHint: 'ऐच्छिक. आत्ता फोटो काढा किंवा गॅलरीतून निवडा: समस्या आधीच दूर झाली असेल तर जुना फोटोही चालेल.',
   afterHint: 'ऐच्छिक. सुधारणेनंतरचे तेच दृश्य. आत्ता फोटो काढा किंवा गॅलरीतून निवडा.',
   zone: 'झोन',
+  zoneOptional: 'झोन',
+  noZoneChoice: 'झोन नाही',
+  zoneOrDepartment: 'झोन किंवा विभाग',
+  zoneOrDepartmentError: 'झोन निवडा किंवा विभाग लिहा.',
   waste: {
     DEFECTS: 'दोष',
     OVERPRODUCTION: 'अतिरिक्त उत्पादन',
@@ -834,6 +1029,20 @@ const MR: KaizenStrings = {
   retakePhoto: 'पुन्हा फोटो काढा',
   fromGallery: 'गॅलरीतून',
   removePhoto: 'फोटो काढून टाका',
+  editPhoto: 'फोटो संपादित करा',
+  highlight: 'हायलाइट',
+  erase: 'पुसा',
+  eraseHint: 'खूण काढण्यासाठी तिच्यावर टॅप करा.',
+  eraseNothing: 'काढण्यासाठी कोणतीही खूण नाही. या अपडेटपूर्वी ठेवलेल्या खुणा फोटोचा भाग आहेत: नव्याने सुरू करण्यासाठी फोटो पुन्हा घ्या.',
+  crop: 'क्रॉप',
+  applyCrop: 'क्रॉप लागू करा',
+  rotate: 'फिरवा',
+  undo: 'मागे घ्या',
+  usePhoto: 'हा फोटो ठेवा',
+  cancelPhoto: 'रद्द करा',
+  markerYellow: 'पिवळा हायलाइटर',
+  markerRed: 'लाल पेन',
+  editFailed: 'फोटो बदलता आला नाही. पुन्हा प्रयत्न करा.',
   removePhotoQuestion: (kind) =>
     kind === 'BEFORE'
       ? 'आधीचा फोटो काढून टाकायचा? समस्या दूर झाली असेल तर त्याचा फोटो पुन्हा काढता येणार नाही.'
@@ -845,8 +1054,39 @@ const MR: KaizenStrings = {
   requiredLeft: (n) => `${n} आवश्यक बाकी`,
   readyToSubmit: 'सादर करण्यास तयार',
   savedAsYouGo: 'प्रत्येक माहिती याच फोनवर लगेच जतन होते आणि सिग्नल मिळाल्यावर पाठवली जाते.',
-  noZone: 'तुमचा कोणताही झोन अजून या फोनवर नाही. सिंक करा, किंवा कोऑर्डिनेटरला विचारा.',
+  noZone: 'तुमचे युनिट अजून या फोनवर नाही. सिंक करा, किंवा कोऑर्डिनेटरला विचारा.',
+  unit: 'युनिट',
+  chooseFiling: 'हा कायझेन कोणत्या युनिटसाठी आहे?',
+  noUnits: 'अजून कोणतेही युनिट नाही. आधी एक जोडा.',
+  newUnit: 'नवीन युनिट',
+  newPerson: 'नवीन व्यक्ती',
   badSaving: 'बचत रुपयांत लिहा, फक्त अंक.',
+  notSaved: 'हा फोन काइझेन जतन करू शकला नाही. पुन्हा प्रयत्न करा; वारंवार असे झाल्यास या संदेशाचा स्क्रीनशॉट तुमच्या कोऑर्डिनेटरला पाठवा.',
+  calc: {
+    open: 'बचतीची गणना करा',
+    edit: 'गणना बदला',
+    intro: 'काइझेनमुळे काय वाचले ते निवडा आणि आकडे भरा. गणना काइझेनसोबत ठेवली जाते, म्हणजे तपासणाऱ्याला ती दिसते.',
+    type: 'कशाची बचत झाली?',
+    add: 'आणखी एक बचत जोडा',
+    remove: 'ही बचत काढा',
+    addPick: 'बचतीचा प्रकार',
+    addPlaceholder: 'निवडण्यासाठी टॅप करा: मनुष्यबळ, साहित्य, दोष…',
+    missing: 'अजून भरायचे:',
+    total: 'एकूण वार्षिक बचत',
+    totalOf: (count) => `${count} बचतींची एकूण, दर वर्षी`,
+    cost: 'अंमलबजावणीचा खर्च, ₹ (एकदाच)',
+    use: 'ही बचत घ्या',
+    close: 'बंद करा',
+    working: 'बचतीची गणना कशी झाली',
+    tableKaizen: 'काइझेन',
+    tableAnnual: 'वार्षिक बचत',
+    tableCost: 'अंमलबजावणीचा खर्च',
+    tableTotal: 'एकूण वार्षिक बचत',
+    firstYear: 'पहिल्या वर्षाची बचत',
+    firstYearHint: 'वार्षिक बचत − अंमलबजावणीचा खर्च',
+    laterYears: 'दुसऱ्या वर्षापासून बचत',
+    laterYearsHint: 'वार्षिक बचत: खर्च फक्त एकदाच होतो',
+  },
   submittedNote: 'सादर झाले. सिग्नल मिळाल्यावर ते तुमच्या कोऑर्डिनेटरकडे पोहोचेल.',
 
   kaizens: 'कायझेन',

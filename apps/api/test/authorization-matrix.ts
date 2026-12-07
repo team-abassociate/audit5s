@@ -812,6 +812,19 @@ export const ENDPOINT_MATRIX: EndpointExpectation[] = [
   },
   {
     method: 'POST',
+    path: '/api/v1/audits/:auditId/take-over',
+    description:
+      'audit:resume — R-92: the auditor moves their own open audit to the device they are on. ' +
+      'A Consultant or Zone Leader signs out of the old device first',
+    expected: {
+      SUPER_ADMIN: { inScope: OK, outOfScope: OK },
+      CONSULTANT: { inScope: OK, outOfScope: NOT_FOUND },
+      ZONE_LEADER: { inScope: OK, outOfScope: NOT_FOUND },
+    },
+    coveredBy: 'sync.e2e.test.ts',
+  },
+  {
+    method: 'POST',
     path: '/api/v1/audits/:auditId/complete',
     description: 'audit:complete — the server recomputes every score on this edge (D5)',
     expected: {
@@ -1589,8 +1602,14 @@ export const ENDPOINT_MATRIX: EndpointExpectation[] = [
   {
     method: 'POST',
     path: '/api/v1/kaizens',
-    description: 'kaizen:create — a DRAFT, idempotent on the device-minted id; numbered by the database',
-    expected: { SUPER_ADMIN: { inScope: CREATED }, ZONE_LEADER: { inScope: CREATED, outOfScope: NOT_FOUND } },
+    description:
+      'kaizen:create — a DRAFT, idempotent on the device-minted id; numbered by the database. ' +
+      'R-95: a Consultant granted Kaizen files in a Unit they are assigned to',
+    expected: {
+      SUPER_ADMIN: { inScope: CREATED },
+      ZONE_LEADER: { inScope: CREATED, outOfScope: NOT_FOUND },
+      CONSULTANT: { inScope: CREATED, outOfScope: NOT_FOUND },
+    },
     coveredBy: 'kaizens.e2e.test.ts',
   },
   {
@@ -1619,6 +1638,18 @@ export const ENDPOINT_MATRIX: EndpointExpectation[] = [
     description:
       'kaizen:create — the author deletes their own DRAFT (R-49): soft, it leaves every list; ' +
       'Idempotency-Key required; already discarded is a no-op',
+    expected: {
+      SUPER_ADMIN: { inScope: OK, outOfScope: NOT_FOUND },
+      ZONE_LEADER: { inScope: OK, outOfScope: NOT_FOUND },
+    },
+    coveredBy: 'kaizens.e2e.test.ts',
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/kaizens/:kaizenId/reopen',
+    description:
+      'kaizen:create — the author takes their SUBMITTED or APPROVED Kaizen back to DRAFT to edit ' +
+      'it (R-94), at most twice; Idempotency-Key required; audit_log in the same transaction',
     expected: {
       SUPER_ADMIN: { inScope: OK, outOfScope: NOT_FOUND },
       ZONE_LEADER: { inScope: OK, outOfScope: NOT_FOUND },

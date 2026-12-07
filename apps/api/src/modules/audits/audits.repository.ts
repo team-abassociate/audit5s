@@ -28,6 +28,7 @@ import type {
   SSection,
 } from '@audit5s/contracts';
 import { BaseRepository } from '../../common/repository/base.repository';
+import { isUniqueViolation } from '../../common/pg-errors';
 import { ScopeResolverRegistry } from '../../common/auth/resolvers';
 import { DATABASE } from '../../infrastructure/database/database.module';
 import { scopeFor } from '../../common/auth/scope-for';
@@ -299,6 +300,39 @@ export class AuditsRepository extends BaseRepository {
             eq(audits.id, auditId),
             inArray(audits.status, [...fromStatuses]),
             sql`(${audits.owningDeviceId} IS NULL OR ${audits.owningDeviceId} = ${deviceId}::uuid)`,
+            this.scoped(scope, auditScopeColumns),
+          ),
+        )
+        .returning({ id: audits.id });
+      return row?.id ?? null;
+    });
+  }
+
+  /**
+   * R-92: moves the D7 lock from `fromDeviceId` (null for a free lock) to `toDeviceId`.
+   *
+   * Compare-and-set on the device that held it, so two new devices racing for one audit
+   * cannot both win, and a lock that moved again in between is not taken from its new
+   * holder. Open audits only: a finished audit has no lock to move.
+   */
+  async transferOwnership(
+    scope: ScopeContext,
+    auditId: string,
+    fromDeviceId: string | null,
+    toDeviceId: string,
+  ): Promise<string | null> {
+    return this.db.transaction(async (tx) => {
+      await setActorContext(tx, scope.actor.userId, scope.actor.role);
+      const [row] = await tx
+        .update(audits)
+        .set({ owningDeviceId: toDeviceId, version: sql`${audits.version} + 1` })
+        .where(
+          and(
+            eq(audits.id, auditId),
+            inArray(audits.status, ['IN_PROGRESS', 'PAUSED']),
+            fromDeviceId === null
+              ? isNull(audits.owningDeviceId)
+              : eq(audits.owningDeviceId, fromDeviceId),
             this.scoped(scope, auditScopeColumns),
           ),
         )
@@ -694,17 +728,20 @@ export class AuditsRepository extends BaseRepository {
    * `organization` — which is still a resolver, still applied, and still built the same
    * way as every other predicate (AZ-1, AZ-4).
    */
-  async readTemplateNameForVersion(scope: ScopeContext, versionId: string): Promise<string | null> {
+  async readTemplateNameForVersion(
+    scope: ScopeContext,
+    versionId: string,
+  ): Promise<{ name: string; status: string } | null> {
     const readScope = scopeFor(scope, 'checklist_version:read');
     return this.db.transaction(async (tx) => {
       await setActorContext(tx, scope.actor.userId, scope.actor.role);
       const [row] = await tx
-        .select({ name: checklistTemplates.name })
+        .select({ name: checklistTemplates.name, status: checklistVersions.status })
         .from(checklistVersions)
         .innerJoin(checklistTemplates, eq(checklistTemplates.id, checklistVersions.templateId))
         .where(and(eq(checklistVersions.id, versionId), this.scoped(readScope, {})))
         .limit(1);
-      return row?.name ?? null;
+      return row ?? null;
     });
   }
 
@@ -731,6 +768,18 @@ export class AuditsRepository extends BaseRepository {
       clientUpdatedAt: Date;
     },
   ): Promise<string> {
+    try {
+      return await this.upsertResponseOnce(scope, input);
+    } catch (error) {
+      // Two copies of one answer at the same instant (a retry overlapping the original):
+      // Postgres arbitrates only the (zone, question) key, so the loser trips the primary
+      // key instead. The winner has committed by now, so a second try lands on its row.
+      if (isUniqueViolation(error, 'question_response_pkey')) return this.upsertResponseOnce(scope, input);
+      throw error;
+    }
+  }
+
+  private async upsertResponseOnce(scope: ScopeContext, input: Parameters<AuditsRepository['upsertResponse']>[1]): Promise<string> {
     return this.db.transaction(async (tx) => {
       await setActorContext(tx, scope.actor.userId, scope.actor.role);
       const [row] = await tx

@@ -25,17 +25,17 @@ import type {
   ReviewKaizenRequest,
   SubmitKaizenRequest,
 } from '@audit5s/contracts';
-import { kaizenFieldsSchema } from '@audit5s/contracts';
+import { KAIZEN_MAX_REOPENS, kaizenFieldsSchema } from '@audit5s/contracts';
 import {
   ALLOWED_IMAGE_TYPES,
   assertTransition,
   formatDate,
   kaizenAnalysis,
   kaizenDashboard,
+  kaizenPlace,
   missingKaizenFields,
   nextSustainCheck,
   sniffImageType,
-  zoneDisplayLabel,
   type ScopeContext,
 } from '@audit5s/domain';
 import { AppError } from '../../common/errors';
@@ -43,6 +43,7 @@ import { isUniqueViolation } from '../../common/pg-errors';
 import { scopeFor } from '../../common/auth/scope-for';
 import { auditLogRow } from '../../common/audit-log/audit-log.service';
 import { insertAuditLog } from '../../common/audit-log/audit-log.repository';
+import type { Transaction } from '@audit5s/db';
 import { CONFIG, type AppConfig } from '../../config/env';
 import { DomainEvents } from '../../infrastructure/queue/domain-events';
 import { QUEUES, QueueService } from '../../infrastructure/queue/queue.service';
@@ -169,6 +170,7 @@ export class KaizensService {
       { header: 'Idea by', key: 'ideaBy', width: 18 },
       { header: 'Implemented by', key: 'implementedBy', width: 18 },
       { header: 'Implemented on', key: 'implementedOn', width: 14 },
+      { header: 'Target date', key: 'targetDate', width: 14 },
       { header: 'Submitted on', key: 'submittedOn', width: 14 },
       { header: 'Status', key: 'status', width: 12 },
       { header: 'Decided on', key: 'decidedOn', width: 14 },
@@ -187,14 +189,15 @@ export class KaizensService {
       sheet.addRow({
         no: kaizen.kaizenNo,
         unit: kaizen.unitName,
-        zone: zoneDisplayLabel(kaizen.zoneCode, kaizen.zoneName),
-        department: kaizen.department ?? '',
+        zone: kaizen.zoneCode ? kaizenPlace(kaizen) : '',
+        department: kaizen.departmentLabel ?? '',
         theme: kaizen.theme ?? '',
         machine: [kaizen.machine, kaizen.lineArea].filter(Boolean).join(' · '),
         author: kaizen.authorName,
         ideaBy: kaizen.ideaBy ?? '',
         implementedBy: kaizen.implementedBy ?? '',
         implementedOn: kaizen.implementedOn ? formatDate(kaizen.implementedOn) : '',
+        targetDate: kaizen.targetDate ? formatDate(kaizen.targetDate) : '',
         submittedOn: kaizen.submittedAt ? formatDate(kaizen.submittedAt) : '',
         status: words(kaizen.status),
         decidedOn: kaizen.latestReview ? formatDate(kaizen.latestReview.createdAt) : '',
@@ -231,7 +234,7 @@ export class KaizensService {
    */
   async create(scope: ScopeContext, request: CreateKaizenRequest): Promise<KaizenDetail> {
     const write = scopeFor(scope, 'kaizen:create');
-    const { id, zoneId, ...fields } = request;
+    const { id, zoneId, unitId, ...fields } = request;
     const existing = await this.repository.findById(write, id);
 
     if (existing) {
@@ -239,28 +242,41 @@ export class KaizensService {
       // An edit queued before the discard arrives after it: accepted, and changes nothing
       // (R-49), so it never dead-letters on the phone.
       if (existing.discardedAt) return this.detail(scopeFor(scope, 'kaizen:read'), existing);
-      if (existing.zoneId !== zoneId) {
-        throw AppError.conflict('CONFLICT', 'A Kaizen keeps the Zone it was filed under: its number carries the code');
-      }
+      const refiled = zoneId !== undefined && zoneId !== existing.zoneId;
       if (!editable(existing)) {
-        if (sameSheet(existing, fields)) return this.get(scope, id);
+        if (!refiled && sameSheet(existing, fields)) return this.get(scope, id);
         throw this.notEditable(existing);
       }
-      await this.repository.inTransaction(write, (tx) =>
-        this.repository.update(tx, id, kaizenColumnsOf(fields)),
-      );
-      return this.get(scope, id);
+      const moved = await this.repository.inTransaction(write, async (tx) => {
+        await this.repository.lock(tx, id);
+        const fresh = await this.repository.findById(write, id, tx);
+        // Submitted, discarded or refiled while this copy waited: answer as for that state.
+        if (!fresh || !editable(fresh) || fresh.zoneId !== existing.zoneId) return true;
+        if (refiled && zoneId) {
+          // Its Unit is fixed; another Unit's Zone reads as absent (AZ-3).
+          const zone = await this.repository.zoneForCreate(write, zoneId, tx);
+          if (zone?.unitId !== existing.unitId) throw AppError.notFound('No such Zone');
+        }
+        await this.repository.update(tx, id, { ...kaizenColumnsOf(fields), ...(refiled ? { zoneId } : {}) });
+        return false;
+      });
+      return moved ? this.create(scope, request) : this.get(scope, id);
     }
 
     try {
       await this.repository.inTransaction(write, async (tx) => {
-        const zone = await this.repository.zoneForCreate(write, zoneId, tx);
-        // AZ-3: a Zone outside the actor's Unit reads as absent.
-        if (!zone) throw AppError.notFound('No such Zone');
+        // AZ-3: a Zone or Unit outside the actor's scope reads as absent.
+        const zone = zoneId ? await this.repository.zoneForCreate(write, zoneId, tx) : null;
+        if (zoneId && !zone) throw AppError.notFound('No such Zone');
+        if (!zone && !unitId) {
+          throw AppError.validation('Say which Unit this Kaizen belongs to', [{ field: 'unitId', message: 'Required' }]);
+        }
+        const home = zone?.unitId ?? (await this.repository.unitForCreate(write, unitId!, tx));
+        if (!home) throw AppError.notFound('No such Unit');
         await this.repository.insert(tx, write, {
           id,
-          zoneId,
-          unitId: zone.unitId,
+          zoneId: zoneId ?? null,
+          unitId: home,
           ...kaizenColumnsOf(fields),
         });
         await insertAuditLog(
@@ -269,15 +285,19 @@ export class KaizensService {
             action: 'kaizen.created',
             resourceType: 'kaizen',
             resourceId: id,
-            unitId: zone.unitId,
-            after: { zoneId },
+            unitId: home,
+            after: { zoneId: zoneId ?? null },
           }),
         );
       });
     } catch (error) {
-      // The id is someone else's Kaizen this actor cannot see. Said as a conflict rather
-      // than a 500, and without saying whose.
       if (isUniqueViolation(error, 'kaizen_pkey')) {
+        // Two copies of a new draft at once (a retry overlapping a slow first save): the
+        // other copy created it, so this one is a replay of the author's own and goes
+        // through the update path, once.
+        if (await this.repository.findById(write, id)) return this.create(scope, request);
+        // Otherwise the id is someone else's Kaizen this actor cannot see. Said as a
+        // conflict rather than a 500, and without saying whose.
         throw AppError.conflict('CONFLICT', 'A Kaizen already exists with this id');
       }
       throw error;
@@ -288,11 +308,12 @@ export class KaizensService {
   /** `PATCH /kaizens/{id}`: the author, while DRAFT or SENT_BACK. */
   async patch(scope: ScopeContext, kaizenId: string, request: PatchKaizenRequest): Promise<KaizenDetail> {
     const write = scopeFor(scope, 'kaizen:create');
-    const existing = await this.mustFindOwn(write, scope, kaizenId);
-    if (!editable(existing)) throw this.notEditable(existing);
-    await this.repository.inTransaction(write, (tx) =>
-      this.repository.update(tx, kaizenId, kaizenColumnsOf(request)),
-    );
+    await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
+      const existing = await this.mustFindOwn(write, scope, kaizenId, tx);
+      if (!editable(existing)) throw this.notEditable(existing);
+      await this.repository.update(tx, kaizenId, kaizenColumnsOf(request));
+    });
     return this.get(scope, kaizenId);
   }
 
@@ -304,6 +325,7 @@ export class KaizensService {
   async submit(scope: ScopeContext, kaizenId: string, request: SubmitKaizenRequest): Promise<KaizenDetail> {
     const write = scopeFor(scope, 'kaizen:create');
     await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
       const current = await this.repository.findById(write, kaizenId, tx);
       if (!current || current.authorUserId !== scope.actor.userId) {
         throw AppError.notFound('No such Kaizen');
@@ -313,7 +335,7 @@ export class KaizensService {
 
       // Named field by field first, so the form can mark the steps; the edge check after it
       // is then about the status alone.
-      const missing = missingKaizenFields(sheetOf(current));
+      const missing = missingKaizenFields({ ...sheetOf(current), zoneId: current.zoneId });
       if (missing.length > 0 && EDITABLE.has(current.status)) {
         throw AppError.validation(
           'Fill every required step before submitting',
@@ -336,6 +358,24 @@ export class KaizensService {
           after: { status: 'SUBMITTED', submissionId: request.submissionId },
         }),
       );
+      // R-88: no one reviews a Coordinator's own Kaizen, so it is approved here, on the same
+      // review row and transition as any other approval: sustain checks and counts then hold.
+      if (scope.actor.role === 'COORDINATOR') {
+        this.transition(scope, 'SUBMITTED', 'APPROVED', []);
+        const approved = await this.repository.review(tx, write, kaizenId, 'APPROVED', null);
+        await insertAuditLog(
+          tx,
+          auditLogRow({
+            action: REVIEW_ACTIONS.APPROVED,
+            resourceType: 'kaizen',
+            resourceId: kaizenId,
+            unitId: current.unitId,
+            before: { status: 'SUBMITTED' },
+            after: { status: 'APPROVED', reviewId: approved!.id, approvedOnSubmit: true },
+          }),
+        );
+        return;
+      }
       // R-69: the Unit's Coordinator hears it is waiting (0059 skips anyone without Kaizen).
       await this.events.emit(tx, {
         type: 'KAIZEN_SUBMITTED',
@@ -343,7 +383,12 @@ export class KaizensService {
         unitId: current.unitId,
         resourceType: 'kaizen',
         resourceId: kaizenId,
-        data: { kaizenNo: current.kaizenNo, theme: current.theme, authorName: current.authorName, resubmitted: current.status === 'SENT_BACK' },
+        data: {
+          kaizenNo: current.kaizenNo,
+          theme: current.theme,
+          authorName: current.authorName,
+          resubmitted: current.status === 'SENT_BACK' || current.reopenCount > 0,
+        },
       });
     });
     return this.get(scope, kaizenId);
@@ -357,11 +402,19 @@ export class KaizensService {
   async discard(scope: ScopeContext, kaizenId: string): Promise<void> {
     const write = scopeFor(scope, 'kaizen:create');
     await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
       const current = await this.repository.findById(write, kaizenId, tx);
       if (!current || current.authorUserId !== scope.actor.userId) {
         throw AppError.notFound('No such Kaizen');
       }
       if (current.discardedAt) return;
+      // R-94: a Kaizen reopened after submitting is a draft again, but it was filed: it stays.
+      if (current.submittedAt) {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} was submitted: it can be edited and submitted again, not deleted`,
+        );
+      }
       if (current.status !== 'DRAFT' || !(await this.repository.discard(tx, kaizenId))) {
         throw AppError.conflict(
           'INVALID_STATE_TRANSITION',
@@ -380,6 +433,49 @@ export class KaizensService {
         }),
       );
     });
+  }
+
+  /**
+   * `POST /kaizens/{id}/reopen` (R-94): the author takes a SUBMITTED or APPROVED Kaizen back
+   * to DRAFT to fix it, at most `KAIZEN_MAX_REOPENS` times in all. They then submit it again,
+   * as any draft, and the Coordinator reviews it again; its first submission date stays, and
+   * its earlier approval stays in its review history. Online only.
+   */
+  async reopen(scope: ScopeContext, kaizenId: string): Promise<KaizenDetail> {
+    const write = scopeFor(scope, 'kaizen:create');
+    await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
+      const current = await this.repository.findById(write, kaizenId, tx);
+      if (!current || current.authorUserId !== scope.actor.userId) {
+        throw AppError.notFound('No such Kaizen');
+      }
+      if (current.discardedAt || (current.status !== 'SUBMITTED' && current.status !== 'APPROVED')) {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} is ${current.status}: only one awaiting review or approved can be taken back to edit`,
+        );
+      }
+      if (current.reopenCount >= KAIZEN_MAX_REOPENS) {
+        throw AppError.conflict(
+          'INVALID_STATE_TRANSITION',
+          `Kaizen ${current.kaizenNo} has been edited after submitting ${KAIZEN_MAX_REOPENS} times already`,
+        );
+      }
+      this.transition(scope, current.status, 'DRAFT', []);
+      if (!(await this.repository.reopen(tx, kaizenId, KAIZEN_MAX_REOPENS))) throw this.notEditable(current);
+      await insertAuditLog(
+        tx,
+        auditLogRow({
+          action: 'kaizen.reopened',
+          resourceType: 'kaizen',
+          resourceId: kaizenId,
+          unitId: current.unitId,
+          before: { status: current.status, reopenCount: current.reopenCount },
+          after: { status: 'DRAFT', reopenCount: current.reopenCount + 1 },
+        }),
+      );
+    });
+    return this.get(scope, kaizenId);
   }
 
   // ------------------------------------------------------------ the reviewer's
@@ -434,12 +530,14 @@ export class KaizensService {
   ): Promise<KaizenDetail> {
     const review = scopeFor(scope, 'kaizen:review');
     await this.repository.inTransaction(review, async (tx) => {
+      // Two copies of one check at once: the second waits here and finds it recorded.
+      await this.repository.lock(tx, kaizenId);
       const current = await this.repository.findById(review, kaizenId, tx);
       if (!current) throw AppError.notFound('No such Kaizen');
-      const reviews = await this.repository.reviewsFor(review, [kaizenId], tx);
+      const reviews =await this.repository.reviewsFor(review, [kaizenId], tx);
       const checks = await this.repository.sustainChecksFor(review, [kaizenId], tx);
       const next = nextSustainCheck(
-        approvedAtOf(reviews),
+        approvedAtOf(reviews, current.status),
         checks.map((check) => check.dayMark),
         new Date(),
       );
@@ -497,9 +595,11 @@ export class KaizensService {
     request: KaizenPhotoUploadIntentRequest,
   ): Promise<KaizenPhotoUploadIntentResponse> {
     const write = scopeFor(scope, 'kaizen:create');
-    const kaizen = await this.mustFindOwn(write, scope, request.kaizenId);
 
     return this.repository.inTransaction(write, async (tx) => {
+      // Two photos for one box at once: the second waits, then replaces the first.
+      await this.repository.lock(tx, request.kaizenId);
+      const kaizen = await this.mustFindOwn(write, scope, request.kaizenId, tx);
       const existing = await this.repository.findPhotoById(tx, request.id);
       if (existing) {
         if (existing.kaizenId !== kaizen.id || existing.createdByUserId !== scope.actor.userId) {
@@ -587,12 +687,15 @@ export class KaizensService {
   /** Removes a photo from an editable Kaizen (soft delete). Removing one already gone is a no-op. */
   async removePhoto(scope: ScopeContext, kaizenId: string, photoId: string): Promise<void> {
     const write = scopeFor(scope, 'kaizen:create');
-    const kaizen = await this.mustFindOwn(write, scope, kaizenId);
-    const photo = await this.repository.findPhoto(write, photoId);
-    if (!photo || photo.kaizenId !== kaizen.id) throw AppError.notFound('No such photo');
-    if (photo.deletedAt) return;
-    if (!editable(kaizen)) throw this.notEditable(kaizen);
-    await this.repository.inTransaction(write, (tx) => this.repository.removePhoto(tx, write, photoId));
+    await this.repository.inTransaction(write, async (tx) => {
+      await this.repository.lock(tx, kaizenId);
+      const kaizen = await this.mustFindOwn(write, scope, kaizenId, tx);
+      const photo = await this.repository.findPhoto(write, photoId, tx);
+      if (!photo || photo.kaizenId !== kaizen.id) throw AppError.notFound('No such photo');
+      if (photo.deletedAt) return;
+      if (!editable(kaizen)) throw this.notEditable(kaizen);
+      await this.repository.removePhoto(tx, write, photoId);
+    });
   }
 
   // ------------------------------------------------------- the export (§4.6)
@@ -680,7 +783,10 @@ export class KaizensService {
       rows.map(async (row) => {
         const mine = photos.filter((photo) => photo.kaizenId === row.id);
         const sustainChecks = checks.filter((check) => check.kaizenId === row.id);
-        const approvedAt = approvedAtOf(reviews.filter((review) => review.kaizenId === row.id));
+        const approvedAt = approvedAtOf(
+          reviews.filter((review) => review.kaizenId === row.id),
+          row.status,
+        );
         return {
           ...toKaizen(
             row,
@@ -721,8 +827,13 @@ export class KaizensService {
   }
 
   /** The author's own Kaizen under `kaizen:create`. Anyone else's reads as absent (AZ-3). */
-  private async mustFindOwn(write: ScopeContext, scope: ScopeContext, kaizenId: string): Promise<KaizenRow> {
-    const row = await this.repository.findById(write, kaizenId);
+  private async mustFindOwn(
+    write: ScopeContext,
+    scope: ScopeContext,
+    kaizenId: string,
+    tx?: Transaction,
+  ): Promise<KaizenRow> {
+    const row = await this.repository.findById(write, kaizenId, tx);
     if (!row || row.authorUserId !== scope.actor.userId) throw AppError.notFound('No such Kaizen');
     return row;
   }
@@ -774,13 +885,30 @@ function sameSheet(row: KaizenRow, fields: KaizenFields): boolean {
   const stored = kaizenColumnsOf(sheetOf(row));
   const incoming = kaizenColumnsOf(fields);
   return (Object.keys(incoming) as (keyof typeof incoming)[]).every(
-    (key) => JSON.stringify(incoming[key] ?? null) === JSON.stringify(stored[key] ?? null),
+    (key) => canonical(incoming[key] ?? null) === canonical(stored[key] ?? null),
   );
 }
 
-/** The APPROVED review's time; null unless approved. */
-function approvedAtOf(reviews: readonly KaizenReviewRow[]): string | null {
-  return reviews.find((review) => review.decision === 'APPROVED')?.createdAt.toISOString() ?? null;
+/** JSON with object keys sorted: Postgres returns a `jsonb` (the saving's working) in its own key order. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : x,
+  );
+}
+
+/**
+ * The latest APPROVED review's time; null unless approved now. R-94: an approved Kaizen the
+ * author reopened is approved again later, and its sustain checks count from that approval.
+ */
+function approvedAtOf(reviews: readonly KaizenReviewRow[], status: string): string | null {
+  if (status !== 'APPROVED') return null;
+  let latest: Date | null = null;
+  for (const review of reviews) {
+    if (review.decision === 'APPROVED' && (!latest || review.createdAt > latest)) latest = review.createdAt;
+  }
+  return latest?.toISOString() ?? null;
 }
 
 function toSustainCheck(row: KaizenSustainCheckRow): KaizenSustainCheck {
@@ -844,6 +972,7 @@ function toKaizen(
     zoneCode: row.zoneCode,
     zoneName: row.zoneName,
     department: row.department?.trim() || null,
+    departmentLabel: row.department?.trim() || row.zoneDepartment?.trim() || null,
     authorUserId: row.authorUserId,
     authorName: row.authorName,
     machine: row.machine,
@@ -852,6 +981,7 @@ function toKaizen(
     teamMembers: row.teamMembers,
     theme: row.theme,
     target: row.target,
+    targetDate: row.targetDate,
     problem5w1h: row.problem5w1h,
     rootCause4m: row.rootCause4m,
     analysis7qc: row.analysis7qc,
@@ -862,10 +992,12 @@ function toKaizen(
     benefits: row.benefits,
     annualSaving: row.annualSaving === null ? null : Number(row.annualSaving),
     implementationCost: row.implementationCost === null ? null : Number(row.implementationCost),
+    savingCalc: row.savingCalc ?? null,
     ideaBy: row.ideaBy,
     implementedBy: row.implementedBy,
     status: row.status,
     submittedAt: iso(row.submittedAt),
+    reopenCount: row.reopenCount,
     latestReview: latestReview ? toReview(latestReview) : null,
     beforePhoto,
     afterPhoto,

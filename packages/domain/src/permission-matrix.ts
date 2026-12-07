@@ -853,6 +853,11 @@ const DEFINITIONS: readonly PermissionDefinition[] = [
         resolver: 'own_unit',
         condition: 'author only; edits while DRAFT or SENT_BACK',
       },
+      // R-88: anyone in the Unit may record one. Theirs is approved on submit.
+      COORDINATOR: { resolver: 'own_unit', condition: 'author only; approved on submit' },
+      // R-95: a Consultant granted Kaizen files one in a Unit they are assigned to; the Unit's
+      // Coordinator reviews it, as a Zone Leader's.
+      CONSULTANT: { resolver: 'assigned_units', condition: 'author only; edits while DRAFT or SENT_BACK' },
     },
   },
   {

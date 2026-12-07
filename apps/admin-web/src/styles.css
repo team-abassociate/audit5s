@@ -60,8 +60,9 @@ body {
 }
 
 .gb-rail {
-  border-right: 1px solid var(--rule-soft);
-  background: var(--surface);
+  border-right: 1px solid var(--rail-rule);
+  background: var(--rail);
+  color: var(--on-rail);
   display: flex;
   flex-direction: column;
   position: sticky;
@@ -78,13 +79,14 @@ body {
   display: block;
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-control);
+  /* Square: a rounded corner clipped the logo's corner arms. */
+  border-radius: 0;
 }
 .gb-brand span {
   font-size: 15px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: var(--ink);
+  color: var(--on-rail);
 }
 .gb-nav {
   padding: 4px 12px 0;
@@ -102,18 +104,18 @@ body {
   padding: 8px 12px;
   border-radius: var(--radius-control);
   text-decoration: none;
-  color: var(--ink-2);
+  color: var(--on-rail);
   font-size: 14px;
   font-weight: 600;
   transition: background-color var(--dur-micro) var(--ease-out);
 }
 .gb-nav a:hover {
-  background: var(--chip);
-  color: var(--ink);
+  background: var(--rail-hover);
+  color: var(--on-rail);
 }
 .gb-nav a[aria-current='page'] {
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--rail-active);
+  color: var(--on-rail-active);
 }
 .gb-nav i {
   font-style: normal;
@@ -132,24 +134,25 @@ body {
   margin: 14px 12px 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--rail-muted);
 }
 .gb-nav-group:first-child {
   margin-top: 6px;
 }
 .gb-nav a[aria-current='page'] i {
-  background: var(--surface);
-  color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
 }
 .gb-railfoot {
   margin-top: auto;
   padding: 14px 16px 18px;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--rail-muted);
+  border-top: 1px solid var(--rail-rule);
 }
 .gb-railfoot b {
   display: block;
-  color: var(--ink-2);
+  color: var(--on-rail);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -421,7 +424,7 @@ a.gb-who:hover b {
 /* ==========================================================================
    BOARD — KPI cards, zone tiles, detail panel.
    ========================================================================== */
-/* The board's top row: the maroon headline card, the Unit overview and the findings. */
+/* The board's top row: the sand headline card, the Unit overview and the findings. */
 .gb-overview {
   display: grid;
   grid-template-columns: minmax(280px, 1.25fr) repeat(2, minmax(220px, 1fr));
@@ -441,8 +444,8 @@ a.gb-who:hover b {
   gap: 8px;
   padding: 20px 22px 18px;
   border-radius: var(--radius-card-lg);
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--secondary);
+  color: var(--on-secondary);
 }
 .gb-hero-label {
   font-size: 13px;
@@ -462,13 +465,13 @@ a.gb-who:hover b {
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-/* On a maroon card the band chip keeps its LIGHT tint (LEDGER.md rule 3). */
+/* On the sand score card the band chip keeps its LIGHT tint (LEDGER.md rule 3). */
 .gb-hero-band {
   padding: 3px 9px;
   border-radius: var(--radius-chip);
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--primary);
+  color: var(--on-secondary);
   background: var(--band-outstanding-tint-on-primary);
 }
 .gb-hero-band.gb-on-track {
@@ -482,7 +485,7 @@ a.gb-who:hover b {
 }
 .gb-hero-band.gb-none {
   background: transparent;
-  color: var(--on-primary);
+  color: var(--on-secondary);
   border: 1px solid currentColor;
 }
 .gb-hero-context {
@@ -528,8 +531,8 @@ a.gb-who:hover b {
   height: 16px;
   margin-left: -2px;
   border-radius: var(--radius-pill);
-  background: var(--on-primary);
-  box-shadow: 0 0 0 2px var(--primary);
+  background: var(--on-secondary);
+  box-shadow: 0 0 0 2px var(--secondary);
 }
 .gb-scale-ticks {
   position: relative;
@@ -1345,7 +1348,7 @@ a.gb-who:hover b {
     position: static;
     height: auto;
     border-right: 0;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rail-rule);
     flex-direction: row;
     align-items: center;
   }
@@ -1548,6 +1551,44 @@ a.gb-who:hover b {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+/* DateInput: the calendar button at the box's right end, like the password toggle. The
+   browser's own indicator is hidden so there is one calendar, the same in every browser. */
+.gb-date {
+  position: relative;
+  display: block;
+}
+.gb-date .gb-input {
+  padding-right: 42px;
+}
+.gb-date .gb-input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.gb-date-button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.gb-date-button:hover {
+  color: var(--ink);
+}
+.gb-date-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.gb-date-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
 .gb-combobox {
   position: relative;
   width: 100%;
@@ -1613,7 +1654,7 @@ a.gb-who:hover b {
   font-size: 13px;
   color: var(--ink);
 }
-/* Buttons: one primary style (maroon fill), secondary outlined; radius 10, 36–40px tall. */
+/* Buttons: one primary style (orange fill), secondary outlined; radius 10, 36–40px tall. */
 .gb-btn {
   display: inline-flex;
   align-items: center;
@@ -2455,6 +2496,27 @@ li:has(> .gb-menu-item--danger) {
   font-size: 12.5px;
   color: var(--ink-2);
 }
+/* Audits grouped by Unit (owner, 2026-11-27): the Unit is a .gb-group row, its audits a step
+   in beneath it, each wearing its Zones as tags. A tag is a neutral chip with a rule edge: a
+   Zone is a place, never a score (LEDGER.md rule 4). */
+.gb-tablewrap tr.gb-row--nested td:first-child {
+  padding-left: 28px;
+}
+.gb-zone-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.gb-zone-tag {
+  background: var(--chip);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-chip);
+  padding: 2px 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
 .gb-doc-title {
   font-weight: 600;
 }
@@ -3173,7 +3235,7 @@ li:has(> .gb-menu-item--danger) {
 .gb-seg button[aria-pressed='true'] {
   color: var(--on-primary);
 }
-/* The maroon fill; Motion slides it to the chosen option. */
+/* The orange fill; Motion slides it to the chosen option. */
 .gb-seg-pill {
   position: absolute;
   inset: 0;
@@ -3191,6 +3253,14 @@ li:has(> .gb-menu-item--danger) {
 }
 .gb-module .gb-seg {
   width: 100%;
+  background: var(--rail-hover);
+  border-color: var(--rail-rule);
+}
+.gb-module .gb-seg button:not([aria-pressed='true']) {
+  color: var(--on-rail);
+}
+.gb-module .gb-seg button:hover:not([aria-pressed='true']) {
+  background: var(--rail);
 }
 .gb-module .gb-seg button {
   flex: 1;
@@ -3394,7 +3464,7 @@ li:has(> .gb-menu-item--danger) {
   border-left-color: var(--band-needs-support);
 }
 
-/* A toggle button that is on (an answer, a waste, Yes/No): the soft apricot panel with a 2px
+/* A toggle button that is on (an answer, a waste, Yes/No): the soft sand panel with a 2px
    maroon edge, so the edge's weight reads without colour. A Kaizen decision keeps its own tone
    below this. */
 .gb-btn[aria-pressed='true']:not([class*='gb-tone--']) {

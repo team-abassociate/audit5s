@@ -7,33 +7,42 @@
    ============================================================================ */
 
 :root{
-  /* --- surfaces --- */
-  --canvas:#E4E7E3;             /* behind the app frame */
-  --ground:#F4F5F2;             /* page ground; cards sit flat on it */
-  --surface:#FFFFFF;            /* cards, sidebar, tables, inputs */
-  --chip:#EEF1EF;               /* neutral chip, recessed row, table head */
+  /* --- surfaces (Tidepool cyan) --- */
+  --canvas:#CDF3FB;             /* behind the app frame */
+  --ground:#ECFBFE;             /* page ground; cards sit flat on it */
+  --surface:#FFFFFF;            /* cards, tables, inputs */
+  --chip:#DDF5FB;               /* neutral chip, recessed row, table head */
 
   /* --- ink --- */
-  --ink:#14211E;                /* primary text; the ink "Start audit" pill */
-  --on-ink:#FFFFFF;             /* text on an ink fill */
-  --ink-2:#3E4C48;              /* secondary text */
-  --muted:#5E6B67;              /* labels, axes, disabled */
+  --ink:#0A3444;                /* primary text; the ink "Start audit" pill */
+  --on-ink:#ECFBFE;             /* text on an ink fill */
+  --ink-2:#1F4A5A;              /* secondary text */
+  --muted:#3B6878;              /* labels, axes, disabled */
 
   /* --- rules --- */
-  --rule:#D9DEDB;               /* borders, outlined controls */
-  --rule-soft:#E3E7E4;          /* hairlines inside a card */
+  --rule:#B9E4EF;               /* borders, outlined controls */
+  --rule-soft:#D6F0F7;          /* hairlines inside a card */
 
-  /* --- brand --- */
-  --primary:#882627;            /* FILL: selected nav, headline cards, primary buttons */
-  --primary-hover:#5E1A1B;
-  --on-primary:#FFFFFF;
-  --primary-ink:#882627;        /* TEXT: links, change figures, past-due text */
+  /* --- brand: orange acts, maroon warns, sand holds the score --- */
+  --primary:#FF6704;            /* FILL: primary buttons, the segment pill, progress */
+  --primary-hover:#E85A00;
+  --on-primary:#2B0F00;
+  --primary-ink:#882627;        /* TEXT: links, change figures, past-due text (maroon) */
   --primary-ink-hover:#5E1A1B;
-  --secondary:#FFB380;          /* apricot fills: avatar, neutral bars, accents on maroon */
-  --on-secondary:#5E1A1B;
-  --secondary-soft:#FFE4D2;     /* soft panels, sidebar notice card */
-  --on-secondary-soft:#5E1A1B;
-  --focus:#882627;              /* the :focus-visible ring */
+  --secondary:#F2D49B;          /* sand fills: the headline score card, avatar, neutral bars */
+  --on-secondary:#3A2A08;
+  --secondary-soft:#FBEFD6;     /* soft panels, sidebar notice card */
+  --on-secondary-soft:#3A2A08;
+  --focus:#0D6483;              /* the :focus-visible ring */
+
+  /* --- the side rail: cyan 200, the chosen item a cyan 700 pill --- */
+  --rail:#9EE6F6;
+  --on-rail:#0A3444;
+  --rail-muted:#1F4A5A;
+  --rail-hover:#CDF3FB;
+  --rail-rule:#62D3EE;
+  --rail-active:#0D6483;
+  --on-rail-active:#ECFBFE;
 
   /* --- score bands: text and bars / chip tint (packages/domain RATING_BANDS) --- */
   --band-outstanding:#1B7F4B;    --band-outstanding-tint:#E2F4E9;
@@ -48,7 +57,7 @@
   --radius-control:10px;        /* buttons, inputs, nav items, bars */
   --radius-chip:6px;            /* chips */
   --radius-pill:999px;          /* pills, round icon buttons */
-  --shadow-frame:0 1px 2px rgba(20,33,30,.06),0 12px 32px rgba(20,33,30,.08); /* outer app frame only */
+  --shadow-frame:0 1px 2px rgba(10,52,68,.06),0 12px 32px rgba(10,52,68,.08); /* outer app frame only */
 
   /* --- motion: transform and opacity only --- */
   --dur-micro:120ms;            /* press, hover, focus */
@@ -58,9 +67,9 @@
   color-scheme:light;
 }
 
-/* Dark — the same roles with their own values, never an inversion. Maroon stays the fill;
-   maroon as text becomes apricot. A score marker on a maroon card keeps the LIGHT tint, so
-   components reach for --band-*-tint-on-primary there. */
+/* Dark — the same roles with their own values, never an inversion. Orange stays the fill;
+   maroon as text becomes a light orange; sand stays sand. A score marker on the sand score
+   card keeps the LIGHT tint, so components reach for --band-*-tint-on-primary there. */
 :root{
   --band-outstanding-tint-on-primary:#E2F4E9;
   --band-on-track-tint-on-primary:#E2EEF7;
@@ -71,14 +80,16 @@
 /* system dark, when nothing is chosen */
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --canvas:#0A0908; --ground:#141110; --surface:#1E1A19; --chip:#2E2826;
-    --ink:#F3EEEC; --on-ink:#1A1412; --ink-2:#CFC6C3; --muted:#A69B97;
-    --rule:#3A322F; --rule-soft:#2E2826;
-    --primary:#882627; --primary-hover:#5E1A1B; --on-primary:#FFFFFF;
-    --primary-ink:#FFB380; --primary-ink-hover:#FFC9A3;
-    --secondary:#FFB380; --on-secondary:#5E1A1B;
-    --secondary-soft:#3A2320; --on-secondary-soft:#FFB380;
-    --focus:#FFB380;
+    --canvas:#051E29; --ground:#072836; --surface:#0B3546; --chip:#104559;
+    --ink:#EAF8FC; --on-ink:#072836; --ink-2:#CFE9F1; --muted:#A6D2E0;
+    --rule:#1D5D74; --rule-soft:#134A5E;
+    --primary:#FF6704; --primary-hover:#FF8A3D; --on-primary:#2B0F00;
+    --primary-ink:#FF9A5C; --primary-ink-hover:#FFB98A;
+    --secondary:#F2D49B; --on-secondary:#3A2A08;
+    --secondary-soft:#3A3020; --on-secondary-soft:#F2D49B;
+    --focus:#62D3EE;
+    --rail:#0F506A; --on-rail:#E2F6FB; --rail-muted:#A6D2E0; --rail-hover:#0D6483;
+    --rail-rule:#1D5D74; --rail-active:#62D3EE; --on-rail-active:#04293A;
     --band-outstanding:#5BCB8F;   --band-outstanding-tint:#173326;
     --band-on-track:#6AB0DA;      --band-on-track-tint:#152B3A;
     --band-improving:#E7B04A;     --band-improving-tint:#3A2D12;
@@ -90,14 +101,16 @@
 
 /* an explicit choice wins in both directions */
 :root[data-theme="dark"]{
-  --canvas:#0A0908; --ground:#141110; --surface:#1E1A19; --chip:#2E2826;
-  --ink:#F3EEEC; --on-ink:#1A1412; --ink-2:#CFC6C3; --muted:#A69B97;
-  --rule:#3A322F; --rule-soft:#2E2826;
-  --primary:#882627; --primary-hover:#5E1A1B; --on-primary:#FFFFFF;
-  --primary-ink:#FFB380; --primary-ink-hover:#FFC9A3;
-  --secondary:#FFB380; --on-secondary:#5E1A1B;
-  --secondary-soft:#3A2320; --on-secondary-soft:#FFB380;
-  --focus:#FFB380;
+  --canvas:#051E29; --ground:#072836; --surface:#0B3546; --chip:#104559;
+  --ink:#EAF8FC; --on-ink:#072836; --ink-2:#CFE9F1; --muted:#A6D2E0;
+  --rule:#1D5D74; --rule-soft:#134A5E;
+  --primary:#FF6704; --primary-hover:#FF8A3D; --on-primary:#2B0F00;
+  --primary-ink:#FF9A5C; --primary-ink-hover:#FFB98A;
+  --secondary:#F2D49B; --on-secondary:#3A2A08;
+  --secondary-soft:#3A3020; --on-secondary-soft:#F2D49B;
+  --focus:#62D3EE;
+  --rail:#0F506A; --on-rail:#E2F6FB; --rail-muted:#A6D2E0; --rail-hover:#0D6483;
+  --rail-rule:#1D5D74; --rail-active:#62D3EE; --on-rail-active:#04293A;
   --band-outstanding:#5BCB8F;   --band-outstanding-tint:#173326;
   --band-on-track:#6AB0DA;      --band-on-track-tint:#152B3A;
   --band-improving:#E7B04A;     --band-improving-tint:#3A2D12;

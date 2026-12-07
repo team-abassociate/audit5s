@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,6 +9,7 @@ import { discardLocalKaizen, listLocalKaizens } from '../../../lib/db/kaizen.rep
 import { useLocalDatabase } from '../../../lib/db/provider';
 import { KAIZEN_STRINGS } from '../../../lib/kaizen-strings';
 import { useLanguage } from '../../../lib/language-provider';
+import { useSession } from '../../../lib/session';
 import { useSync } from '../../../lib/sync/provider';
 import { createThemedStyles } from '../../../lib/theme';
 
@@ -24,6 +25,7 @@ export default function NewKaizen() {
   const database = useLocalDatabase();
   const queryClient = useQueryClient();
   const { sync } = useSync();
+  const { can } = useSession();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
   const [round, setRound] = useState(0);
@@ -39,13 +41,17 @@ export default function NewKaizen() {
     },
   });
 
+  // The form's first save makes a draft. It stays open then: the choice is for arriving here.
+  const formOpen = useRef(false);
+
   const again = () => {
+    formOpen.current = false;
     setRound((n) => n + 1);
     setStarting(false);
   };
 
   if (kaizens.isLoading) return null;
-  if (!starting && drafts.length > 0) {
+  if (!starting && !formOpen.current && drafts.length > 0) {
     // One draft: carrying it on is the likely job. Several: starting afresh leads, above the list.
     const one = drafts.length === 1;
     const startNew = (
@@ -61,15 +67,14 @@ export default function NewKaizen() {
               <Text style={styles.draft}>
                 {t.draftFrom(formatDayMonth(draft.createdAt), draft.sheet.theme || draft.sheet.machine || t.untitled)}
               </Text>
-              <View style={styles.row}>
-                <View style={styles.flex}>
-                  <Button
-                    title={t.continueDraft}
-                    icon="edit"
-                    variant={one ? 'primary' : 'secondary'}
-                    onPress={() => router.push({ pathname: '/kaizen/edit/[kaizenId]', params: { kaizenId: draft.id } })}
-                  />
-                </View>
+              {/* One above the other: beside Continue, the delete question ran off a phone's screen. */}
+              <View style={styles.actions}>
+                <Button
+                  title={t.continueDraft}
+                  icon="edit"
+                  variant={one ? 'primary' : 'secondary'}
+                  onPress={() => router.push({ pathname: '/kaizen/edit/[kaizenId]', params: { kaizenId: draft.id } })}
+                />
                 <ConfirmAction
                   title={t.deleteDraft}
                   icon="delete"
@@ -89,6 +94,7 @@ export default function NewKaizen() {
     );
   }
 
+  formOpen.current = true;
   return (
     <Screen bare>
       <KaizenForm
@@ -96,7 +102,9 @@ export default function NewKaizen() {
         kaizenId={null}
         onSubmitted={(kaizenId, resubmitted) => {
           again();
-          router.navigate({ pathname: '/kaizen/overview', params: { submitted: kaizenId, ...(resubmitted ? { resubmitted: '1' } : {}) } });
+          // A reviewer's overview has no "submitted" slip: show the sheet.
+          if (can('kaizen', 'review')) router.push({ pathname: '/kaizen/[kaizenId]', params: { kaizenId } });
+          else router.navigate({ pathname: '/kaizen/overview', params: { submitted: kaizenId, ...(resubmitted ? { resubmitted: '1' } : {}) } });
         }}
         onDiscarded={() => {
           again();
@@ -110,6 +118,5 @@ export default function NewKaizen() {
 const useStyles = createThemedStyles((theme) => ({
   content: { paddingBottom: theme.space.xl, gap: theme.space.sm },
   draft: { fontFamily: theme.family.bold, fontSize: theme.font.base, lineHeight: 21, color: theme.color.ink, marginBottom: theme.space.sm },
-  row: { flexDirection: 'row', alignItems: 'center', gap: theme.space.sm, flexWrap: 'wrap' },
-  flex: { flex: 1, minWidth: 160 },
+  actions: { gap: theme.space.sm },
 }));

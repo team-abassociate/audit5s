@@ -12,7 +12,6 @@ import {
 import {
   RESPONSE_TOKENS,
   S_SECTION_SHORT_LABELS,
-  TOTAL_QUESTIONS,
   bandFor,
   latePhotoWindowEndsAt,
   zoneDisplayLabel,
@@ -40,9 +39,12 @@ import { CameraCapture } from '../../components/camera-capture';
 import {
   PhotoPreview,
   PhotoThumbs,
+  SummaryPhotoSheet,
   SummaryPhotosCard,
   AuditeeCard,
   type LocalPhoto,
+  type PhotoSource,
+  type SummarySlot,
 } from '../../components/evidence-photos';
 import { ResponseChips } from '../../components/response-chips';
 import { useAbortMenu } from '../../components/abort-menu';
@@ -52,12 +54,14 @@ import {
   assertZonePhotoLimitForCompletion,
   captureLocalEvidence,
   listLocalEvidenceForZone,
+  pickLocalSummaryPhoto,
   reclassifyLocalEvidence,
   responseIdFor,
 } from '../../lib/db/evidence.repository';
 import { ZONE_PHOTO_LIMIT, isZoneAuditPhoto } from '../../lib/db/photo-limit';
 import type { ProcessedImage } from '../../lib/capture/media';
 import { pickPhotosFromGallery } from '../../lib/capture/gallery';
+import { editPhoto } from '../../components/kaizen-photo-editor';
 import {
   applyLocalOverride,
   completeLocalZone,
@@ -80,8 +84,21 @@ import { leaveScreen } from '../../lib/leave-screen';
 import { useRequiredFields } from '../../lib/required-fields';
 import { useSession } from '../../lib/session';
 
-/** Ten questions to a page: with a five-by-ten checklist, a page is one S. */
-const PAGE_SIZE = 10;
+/** One page per section, however many questions it holds. Each page's first row index. */
+function pageStarts(rows: readonly { section: string }[]): number[] {
+  return rows.flatMap((row, index) => (index === 0 || row.section !== rows[index - 1]!.section ? [index] : []));
+}
+
+/** The rows of one page. Rows arrive in checklist order, so a section is one run. */
+function rowsOfPage<T extends { section: string }>(rows: readonly T[], page: number): T[] {
+  const starts = pageStarts(rows);
+  return rows.slice(starts[page] ?? rows.length, starts[page + 1] ?? rows.length);
+}
+
+/** The page holding the row at `index`. */
+function pageOfRow(rows: readonly { section: string }[], index: number): number {
+  return pageStarts(rows).filter((start) => start <= index).length - 1;
+}
 /** An answer reaches the server this long after the last tap, so a page of taps is one push. */
 const SYNC_DEBOUNCE_MS = 1_500;
 
@@ -91,7 +108,7 @@ const MIN_JUSTIFICATION = 10;
 type Row = Awaited<ReturnType<typeof listQuestionsWithAnswers>>[number];
 
 /**
- * The questionnaire: ten scrollable questions a page, Previous and Next, and Submit on the
+ * The questionnaire: one section a page, Previous and Next, and Submit on the
  * last page.
  *
  * **Nothing here awaits the network.** Every tap writes to SQLite first — the answer shows
@@ -111,7 +128,7 @@ export default function QuestionnaireScreen() {
   const router = useRouter();
   const { sync } = useSync();
   const { can } = useSession();
-  const { strings: t } = useLanguage();
+  const { language, strings: t } = useLanguage();
   const list = useRef<FlatList<Row>>(null);
 
   const [page, setPage] = useState(0);
@@ -122,6 +139,9 @@ export default function QuestionnaireScreen() {
   const [suggestionDrafts, setSuggestionDrafts] = useState<string[]>([]);
   const [cameraFor, setCameraFor] = useState<Row | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  /** R-91: the summary slot whose sheet is open, and the camera opened from it. */
+  const [summarySlot, setSummarySlot] = useState<SummarySlot | null>(null);
+  const [summaryCamera, setSummaryCamera] = useState<{ slot: SummarySlot; row: Row | null; remark: string | null } | null>(null);
   const [showMissing, setShowMissing] = useState(false);
   /** The Q numbers the unanswered-questions stop is naming, or null when it is closed. */
   const [blockedOn, setBlockedOn] = useState<number[] | null>(null);
@@ -185,7 +205,7 @@ export default function QuestionnaireScreen() {
     resumed.current = true;
     const cursor = zone.data?.resumeQuestionId;
     const position = cursor ? rows.findIndex((row) => row.questionId === cursor) : -1;
-    if (position >= 0) setPage(Math.floor(position / PAGE_SIZE));
+    if (position >= 0) setPage(pageOfRow(rows, position));
   }, [questions.data, zone.data?.resumeQuestionId]);
 
   useEffect(() => {
@@ -338,7 +358,74 @@ export default function QuestionnaireScreen() {
       // Several at once, up to the Zone's room left (the owner, 2026-11-03).
       const taken = (await listLocalEvidenceForZone(database, auditZoneId)).filter((photo) => isZoneAuditPhoto(photo.kind));
       const images = await pickPhotosFromGallery(ZONE_PHOTO_LIMIT - taken.length);
-      for (const image of images) await capture.mutateAsync({ row, image, live: false });
+      for (const chosen of images) {
+        const image = await editPhoto(chosen);
+        if (image) await capture.mutateAsync({ row, image, live: false });
+      }
+    },
+  });
+
+  /**
+   * R-91: a summary photo added from the slot's sheet: one of its own (linked to no
+   * question, classified by the slot), or one for a question marked to fit the slot. Either
+   * becomes the slot's photo, and the preview opens on it for its remark.
+   */
+  const summaryAdd = useMutation({
+    mutationFn: async ({
+      slot,
+      row,
+      remark,
+      image,
+      live,
+    }: {
+      slot: SummarySlot;
+      row: Row | null;
+      remark: string | null;
+      image: ProcessedImage;
+      live: boolean;
+    }) => {
+      const evidenceId = row
+        ? await capture.mutateAsync({ row, image, live })
+        : await captureLocalEvidence(database, {
+            auditId: zone.data!.auditId,
+            auditZoneId,
+            kind: 'SUMMARY_PHOTO',
+            classification: slot,
+            remark,
+            localFileUri: image.uri,
+            byteSize: image.byteSize,
+            width: image.width,
+            height: image.height,
+            checksumSha256: image.checksumSha256,
+            isLiveCapture: live,
+          });
+      await pickLocalSummaryPhoto(database, evidenceId);
+      return evidenceId;
+    },
+    onSuccess: (evidenceId) => {
+      setSummaryCamera(null);
+      setSummarySlot(null);
+      void queryClient.invalidateQueries({ queryKey: ['local'] });
+      setPreviewId(evidenceId);
+      scheduleSync();
+    },
+  });
+
+  const summaryGallery = useMutation({
+    mutationFn: async ({ slot, row, remark }: { slot: SummarySlot; row: Row | null; remark: string | null }) => {
+      if (row) await assertZonePhotoCapacity(database, auditZoneId);
+      const [chosen] = await pickPhotosFromGallery(1);
+      const image = chosen ? await editPhoto(chosen) : null;
+      if (image) await summaryAdd.mutateAsync({ slot, row, remark, image, live: false });
+    },
+  });
+
+  const summaryPick = useMutation({
+    mutationFn: (evidenceId: string) => pickLocalSummaryPhoto(database, evidenceId),
+    onSuccess: () => {
+      setSummarySlot(null);
+      void queryClient.invalidateQueries({ queryKey: ['local'] });
+      scheduleSync();
     },
   });
 
@@ -358,9 +445,7 @@ export default function QuestionnaireScreen() {
   useEffect(() => {
     const rows = questions.data;
     if (!scrollTo || !rows) return;
-    const index = rows
-      .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-      .findIndex((row) => row.questionId === scrollTo);
+    const index = rowsOfPage(rows, page).findIndex((row) => row.questionId === scrollTo);
     setScrollTo(null);
     if (index < 0) return;
     requestAnimationFrame(() =>
@@ -393,6 +478,10 @@ export default function QuestionnaireScreen() {
         setCameraFor(null);
         return true;
       }
+      if (summaryCamera) {
+        setSummaryCamera(null);
+        return true;
+      }
       if (audit.data?.status === 'IN_PROGRESS') {
         abortMenu.pauseAudit();
         return true;
@@ -400,7 +489,7 @@ export default function QuestionnaireScreen() {
       return false;
     });
     return () => subscription.remove();
-  }, [cameraFor, audit.data?.status, abortMenu.pauseAudit]);
+  }, [cameraFor, summaryCamera, audit.data?.status, abortMenu.pauseAudit]);
 
   // The audit joins the wait: until its status is known the screen cannot say whether the
   // answers may be changed, and guessing "yes" for a frame is a tap that queues a write the
@@ -434,9 +523,9 @@ export default function QuestionnaireScreen() {
   }
 
   const valueOf = (row: Row) => picked[row.questionId] ?? (row.value as ResponseValue | null);
-  const pageCount = Math.ceil(rows.length / PAGE_SIZE);
-  const lastPage = page >= pageCount - 1;
-  const pageRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const starts = pageStarts(rows);
+  const lastPage = page >= starts.length - 1;
+  const pageRows = rowsOfPage(rows, page);
   const answered = rows.filter((row) => valueOf(row) !== null).length;
   const pageAnswered = pageRows.filter((row) => valueOf(row) !== null).length;
   const unanswered = rows.length - answered;
@@ -446,6 +535,20 @@ export default function QuestionnaireScreen() {
   const photosFor = (row: Row) =>
     row.responseId ? zonePhotos.filter((photo) => photo.questionResponseId === row.responseId) : [];
   const previewPhoto = previewId ? (zonePhotos.find((photo) => photo.id === previewId) ?? null) : null;
+  // R-91: the questions a summary slot may draw on, by the rule that classifies their photos.
+  const summaryQuestions = summarySlot
+    ? rows
+        .filter((row) => {
+          const value = valueOf(row);
+          return summarySlot === 'GOOD' ? value === 'SCORE_2' : value === 'SCORE_1' || value === 'SCORE_0';
+        })
+        .map((row) => ({
+          questionId: row.questionId,
+          label: `Q${row.globalOrder} · ${questionWording(row, language).text}`,
+          photos: photosFor(row).filter((photo) => photo.classification === summarySlot),
+        }))
+    : [];
+  const rowFor = (questionId: string) => rows.find((row) => row.questionId === questionId) ?? null;
   /**
    * Whether anything on this screen may still be changed.
    *
@@ -509,7 +612,7 @@ export default function QuestionnaireScreen() {
     if (missing.length > 0) {
       setShowMissing(true);
       setBlockedOn(missing.map((row) => row.globalOrder));
-      const firstPage = Math.floor(rows.indexOf(missing[0]!) / PAGE_SIZE);
+      const firstPage = pageOfRow(rows, rows.indexOf(missing[0]!));
       if (firstPage !== page) goTo(firstPage);
       setScrollTo(missing[0]!.questionId);
       return;
@@ -548,9 +651,9 @@ export default function QuestionnaireScreen() {
         <SectionHead
           title={section ? t.sectionTitle[section] : t.questions}
           description={t.questionRange(
-            page * PAGE_SIZE + 1,
-            page * PAGE_SIZE + pageRows.length,
-            rows.length || TOTAL_QUESTIONS,
+            (starts[page] ?? 0) + 1,
+            (starts[page] ?? 0) + pageRows.length,
+            rows.length,
           )}
         />
         <View
@@ -694,7 +797,12 @@ export default function QuestionnaireScreen() {
             <View style={styles.footer}>
               <ScoreCard breakdown={score.data} answered={answered} />
               <AuditeeCard auditZoneId={auditZoneId} name={zone.data.auditeeName} title={t.auditee} />
-              <SummaryPhotosCard photos={zonePhotos} onOpen={setPreviewId} />
+              <SummaryPhotosCard
+                photos={zonePhotos}
+                onOpen={setPreviewId}
+                // R-91: while the audit is open. Reviewing a finished one picks from the preview.
+                onAdd={auditOpen && photos.isSuccess ? setSummarySlot : undefined}
+              />
               <Card>
                 <Field
                   label={t.previousNcsQuestion}
@@ -807,6 +915,37 @@ export default function QuestionnaireScreen() {
         onClose={() => setPreviewId(null)}
       />
 
+      <SummaryPhotoSheet
+        slot={summarySlot}
+        questions={summaryQuestions}
+        canAddToQuestion={zonePhotoCount < ZONE_PHOTO_LIMIT}
+        busy={summaryAdd.isPending || summaryGallery.isPending || summaryPick.isPending}
+        error={
+          [summaryAdd.error, summaryGallery.error, summaryPick.error].find((error) => error instanceof Error)?.message ??
+          null
+        }
+        onOwnPhoto={(source: PhotoSource, remark) => {
+          if (!summarySlot) return;
+          if (source === 'gallery') return summaryGallery.mutate({ slot: summarySlot, row: null, remark });
+          setSummaryCamera({ slot: summarySlot, row: null, remark });
+          setSummarySlot(null);
+        }}
+        onQuestionPhoto={(questionId, source) => {
+          const row = rowFor(questionId);
+          if (!summarySlot || !row) return;
+          if (source === 'gallery') return summaryGallery.mutate({ slot: summarySlot, row, remark: null });
+          setSummaryCamera({ slot: summarySlot, row, remark: null });
+          setSummarySlot(null);
+        }}
+        onPick={(evidenceId) => summaryPick.mutate(evidenceId)}
+        onClose={() => {
+          summaryAdd.reset();
+          summaryGallery.reset();
+          summaryPick.reset();
+          setSummarySlot(null);
+        }}
+      />
+
       {/* Over the questions, not instead of them. Swapping the list out for the camera
           unmounted it and threw its scroll position away, so coming back from a photograph
           for Q20 landed on Q11, the top of the page. */}
@@ -814,11 +953,30 @@ export default function QuestionnaireScreen() {
         <View style={styles.cameraLayer}>
           <CameraCapture
             beforeCapture={() => assertZonePhotoCapacity(database, auditZoneId)}
+editable
             prompt={t.cameraPrompt(cameraFor.globalOrder)}
             onCaptured={async (image) => {
               await capture.mutateAsync({ row: cameraFor, image, live: true });
             }}
             onCancel={() => setCameraFor(null)}
+          />
+        </View>
+      ) : null}
+
+      {summaryCamera ? (
+        <View style={styles.cameraLayer}>
+          <CameraCapture
+editable
+            beforeCapture={summaryCamera.row ? () => assertZonePhotoCapacity(database, auditZoneId) : undefined}
+            prompt={
+              summaryCamera.row
+                ? t.cameraPrompt(summaryCamera.row.globalOrder)
+                : `${summaryCamera.slot === 'GOOD' ? 'Good' : 'Nonconformity'} summary photo`
+            }
+            onCaptured={async (image) => {
+              await summaryAdd.mutateAsync({ ...summaryCamera, image, live: true });
+            }}
+            onCancel={() => setSummaryCamera(null)}
           />
         </View>
       ) : null}

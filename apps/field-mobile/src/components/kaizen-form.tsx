@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Image, Pressable, ScrollView, Text, View } from 'react-native';
-import { useNavigation } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert, AppState, BackHandler, Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { HeaderBackButton } from 'expo-router/react-navigation';
 import { DateTimePickerAndroid } from '../lib/date-dialog';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
@@ -11,28 +11,38 @@ import {
   KAIZEN_WASTES,
   isoDateSchema,
   type KaizenFields,
+  type KaizenSavingCalc,
   type KaizenParameter,
   type KaizenPhotoKind,
   type KaizenRequiredField,
   type KaizenWaste,
+  type Page,
+  type Unit,
+  type Zone,
 } from '@audit5s/contracts';
-import { formatDate, istDateKey, zoneDisplayLabel } from '@audit5s/domain';
-import type { ProcessedImage } from '../lib/capture/media';
+import { firstYearSaving, formatDate, formatRupees, istDateKey, savingSummary, zoneDisplayLabel } from '@audit5s/domain';
+import { api } from '../lib/api';
+import { discardProcessedPhoto, type ProcessedImage } from '../lib/capture/media';
 import { pickFromGallery } from '../lib/capture/gallery';
+import { listLocalUnits, listLocalZones } from '../lib/db/catalogue.repository';
 import {
   addLocalKaizenPhoto,
   createLocalKaizen,
   discardLocalKaizen,
   getLocalKaizen,
-  listLeaderZones,
+  getLocalKaizenPhotoEdit,
   removeLocalKaizenPhoto,
   saveLocalKaizenFields,
+  saveLocalKaizenZone,
   submitLocalKaizen,
   type LocalKaizen,
+  type LocalKaizenPhoto,
+  type LocalKaizenPhotoEdit,
 } from '../lib/db/kaizen.repository';
 import { useLocalDatabase } from '../lib/db/provider';
 import { KAIZEN_STEPS, KAIZEN_STRINGS, type KaizenStep, type KaizenTextField } from '../lib/kaizen-strings';
 import { haptic } from '../lib/haptics';
+import { LandOnTopContext, landOnTop } from '../lib/land-on-top';
 import { formProgress, stepOf } from '../lib/kaizen-steps';
 import { useLanguage } from '../lib/language-provider';
 import { fadeIn, transition } from '../lib/motion';
@@ -41,7 +51,9 @@ import { useSession } from '../lib/session';
 import { useSync } from '../lib/sync/provider';
 import { createThemedStyles, tabBarStyle, useTheme } from '../lib/theme';
 import { CameraCapture } from './camera-capture';
+import { KaizenPhotoEditor } from './kaizen-photo-editor';
 import { KaizenPhotoViewer } from './kaizen-photo-viewer';
+import { SavingCalculator } from './saving-calculator';
 import {
   Button,
   Card,
@@ -50,6 +62,7 @@ import {
   ConfirmAction,
   ErrorBanner,
   Field,
+  HeaderAction,
   Label,
   Muted,
   SelectField,
@@ -73,11 +86,15 @@ import {
  * is `missingKaizenFields`: the boxes the server requires. Photos are optional (owner, 2026-10-11).
  *
  * Photos come from the camera or, for Kaizen, the gallery (R-48): a "before" is often
- * already on the phone, taken before anyone thought of a Kaizen.
+ * already on the phone, taken before anyone thought of a Kaizen. Either way it opens in the
+ * editor first, to crop, rotate or highlight it (owner, 2026-11-06).
+ *
+ * A Kaizen is filed under a Zone of the person's Unit, a typed department, or both (R-88). The
+ * Zone may change while the sheet is editable; the server renumbers it to match.
  */
 
 const TEXT_FIELDS: readonly KaizenTextField[] = [
-  'machine', 'lineArea', 'implementedOn', 'teamMembers', 'theme', 'target', 'problem5w1h',
+  'department', 'machine', 'lineArea', 'implementedOn', 'teamMembers', 'theme', 'target', 'targetDate', 'problem5w1h',
   'countermeasure', 'benefits', 'annualSaving', 'implementationCost', 'rootCause4m', 'analysis7qc', 'ideaBy', 'implementedBy',
 ];
 const MULTILINE: ReadonlySet<KaizenTextField> = new Set([
@@ -110,10 +127,16 @@ export function KaizenForm({
   const styles = useStyles();
   const database = useLocalDatabase();
   const queryClient = useQueryClient();
-  const { user } = useSession();
+  const { user, scope } = useSession();
+  const router = useRouter();
   const { sync } = useSync();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
+  // R-85: a Super Admin files a Kaizen under any Zone of any Unit, and picks both. R-95: a
+  // Consultant picks one of the Units they serve. Everyone else has one (M-1).
+  const anyUnit = scope?.role === 'SUPER_ADMIN' || scope?.role === 'CONSULTANT';
+  // Who files for others leaves "idea by" for whoever it was; anyone else's own name is there.
+  const filesForOthers = scope?.role === 'SUPER_ADMIN';
 
   const [id, setId] = useState(kaizenId);
   // Read by `save`, so two saves in one render cannot both see "no draft yet" and make two.
@@ -122,6 +145,8 @@ export function KaizenForm({
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   // The tick lists as last written; the query cache lags a save behind on quick taps.
   const ticks = useRef<Pick<KaizenFields, 'wastes' | 'parameters'>>({});
+  // The calculator's lines and working as last written (undefined: as saved), for the same reason.
+  const calcRef = useRef<KaizenSavingCalc | null | undefined>(undefined);
   const [texts, setTexts] = useState<Texts | null>(null);
   // The latest typing, for a save that fires after this render (a timer, the app leaving).
   const textsRef = useRef<Texts | null>(null);
@@ -129,28 +154,77 @@ export function KaizenForm({
   // Boxes typed in since they were last saved: what a flush writes. Never the prefills alone.
   const dirty = useRef(new Set<KaizenTextField>());
   const timers = useRef(new Map<KaizenTextField, ReturnType<typeof setTimeout>>());
+  const [unitId, setUnitId] = useState<string | null>(null);
   const [zoneId, setZoneId] = useState<string | null>(null);
-  const [open, setOpen] = useState<number>(0);
+  // For a save queued before the next render.
+  const zoneRef = useRef(zoneId);
+  // "No zone" was chosen on purpose, so the box says so rather than asking again.
+  const [noZonePicked, setNoZonePicked] = useState(false);
+  // The form opens with every step closed, at the top, new or carried on (owner, 2026-11-29).
+  const [open, setOpen] = useState<number>(-1);
   const [attempted, setAttempted] = useState(false);
   const [fieldError, setFieldError] = useState<Partial<Record<KaizenTextField, string>>>({});
   const [camera, setCamera] = useState<KaizenPhotoKind | null>(null);
   const [viewing, setViewing] = useState<KaizenPhotoKind | null>(null);
+  // A photo in the editor: its original and the edits it has so far. `fresh` is the one just
+  // taken or picked, not yet on the sheet.
+  const [editing, setEditing] = useState<{
+    kind: KaizenPhotoKind;
+    source: { uri: string; width: number; height: number };
+    steps?: LocalKaizenPhotoEdit['steps'];
+    fresh: ProcessedImage | null;
+    live: boolean;
+  } | null>(null);
   const required = useRequiredFields<KaizenRequiredField>();
   // What waits for a step to lay out after it opens: Next's scroll, or a refused Submit's reveal.
   const afterOpen = useRef<{ index: number; run: (y: number) => void } | null>(null);
   const scroller = useRef<ScrollView | null>(null);
+  // Each step's box, to measure where it sits in the form.
+  const stepRefs = useRef<(View | null)[]>([]);
+  // A step just opened, waiting to slide to the top: where its header was on screen when chosen.
+  const pinned = useRef<{ index: number; onScreen: number | null } | null>(null);
+  // How far the form is scrolled, as last reported.
+  const scrollY = useRef(0);
+  // The savings calculator's box: folded by "Use" or "Close", the form comes back to it.
+  const calcBox = useRef<View | null>(null);
+  // The photo the camera was last opened for: back from it, the form returns to that step.
+  const cameraWas = useRef<KaizenPhotoKind | null>(null);
   const reduced = useReducedMotion();
 
-  const zones = useQuery({
-    queryKey: ['local', 'leader-zones', user?.id],
-    queryFn: () => listLeaderZones(database, user!.id),
-    enabled: Boolean(user),
-  });
   const kaizen = useQuery({
     queryKey: ['local', 'kaizen', id],
     queryFn: () => getLocalKaizen(database, id!),
     enabled: id !== null,
   });
+  // M-1 gives everyone but a Super Admin one Unit; a Super Admin picks it, and it stays.
+  const filedUnit = kaizen.data?.unitId ?? (anyUnit ? unitId : (scope?.unitIds[0] ?? null));
+  // A Unit made a moment ago is on the server before it is in the phone's catalogue, so the
+  // server answers first. Offline, the catalogue does.
+  const units = useQuery({
+    queryKey: ['kaizen-form', 'units'],
+    queryFn: () =>
+      api
+        .get<Page<Unit>>('/units?limit=200')
+        .then((page) => page.data.map((unit) => ({ id: unit.id, name: unit.name })))
+        .catch(() => listLocalUnits(database)),
+    enabled: anyUnit && kaizenId === null,
+  });
+  const unitZones = useQuery({
+    queryKey: ['kaizen-form', 'zones', filedUnit],
+    queryFn: () =>
+      api
+        .get<Page<Zone>>(`/units/${filedUnit}/zones?active=true&limit=200`)
+        .then((page) => page.data.map(({ id: zone, unitId: unit, code, name }) => ({ id: zone, unitId: unit, code, name })))
+        .catch(() => listLocalZones(database, filedUnit!)),
+    enabled: filedUnit !== null,
+  });
+  const zoneOptions = unitZones.data;
+  // Back from adding a Unit or a Zone, the lists show it.
+  useFocusEffect(
+    useCallback(() => {
+      if (anyUnit) void queryClient.invalidateQueries({ queryKey: ['kaizen-form'] });
+    }, [anyUnit, queryClient]),
+  );
   // The latest saved sheet, for the same late saves.
   const savedRef = useRef<KaizenFields>({});
   savedRef.current = kaizen.data?.sheet ?? {};
@@ -164,14 +238,16 @@ export function KaizenForm({
       setTexts({
         ...textsOf({}),
         implementedOn: istDateKey(new Date()) ?? '',
-        ideaBy: user?.fullName ?? '',
-        implementedBy: user?.fullName ?? '',
+        // A Super Admin records it for someone else's Zone, so their own name would be wrong.
+        ideaBy: filesForOthers ? '' : (user?.fullName ?? ''),
+        implementedBy: filesForOthers ? '' : (user?.fullName ?? ''),
       });
-    } else if (kaizen.data) setTexts(textsOf(kaizen.data.sheet));
-  }, [id, kaizen.data, texts, user]);
-  useEffect(() => {
-    if (zoneId === null && zones.data?.[0]) setZoneId(zones.data[0].id);
-  }, [zones.data, zoneId]);
+    } else if (kaizen.data) {
+      setTexts(textsOf(kaizen.data.sheet));
+      zoneRef.current = kaizen.data.zoneId || null;
+      setZoneId(zoneRef.current);
+    }
+  }, [filesForOthers, id, kaizen.data, texts, user]);
 
   // The camera is the whole screen: no tab bar under it (the form is also mounted in a
   // stack, which has none), and the header's arrow closes the camera. Both are put back when
@@ -201,23 +277,40 @@ export function KaizenForm({
 
   /** The one write path: the first save creates the draft, every later one merges into it. */
   function persist(fields: KaizenFields): Promise<string> {
+    fields = withWorking(fields);
     const run = saving.current.then(() => write(fields));
     saving.current = run.catch(() => undefined);
     return run;
   }
   const save = useMutation({ mutationFn: persist, onSuccess: () => void refresh() });
+  /** Saved the moment it is chosen, like a tick. In the same queue, so it cannot make a second draft. */
+  const refile = useMutation({
+    mutationFn: async (chosen: string | null) => {
+      if (chosen === zoneRef.current) return;
+      zoneRef.current = chosen;
+      setZoneId(chosen);
+      const zone = zoneOptions?.find((z) => z.id === chosen);
+      const run = saving.current.then(async () => {
+        if (idRef.current === null) await write({});
+        else await saveLocalKaizenZone(database, idRef.current, zone ? { id: zone.id, code: zone.code, name: zone.name } : null);
+      });
+      saving.current = run.catch(() => undefined);
+      return run;
+    },
+    onSuccess: () => void refresh(),
+  });
   async function write(fields: KaizenFields): Promise<string> {
     if (idRef.current !== null) {
       await saveLocalKaizenFields(database, idRef.current, fields);
       return idRef.current;
     }
-    const zone = zones.data?.find((z) => z.id === zoneId);
-    if (!zone) throw new Error(t.noZone);
+    if (!filedUnit) throw new Error(t.noZone);
+    const zone = zoneOptions?.find((z) => z.id === zoneRef.current);
     // The draft is born with the prefilled date and names too, not only the box that made it
     // (Phase 0.1: a draft started from Machine reopened with no date).
     const created = await createLocalKaizen(database, {
-      unitId: zone.unitId,
-      zone: { id: zone.id, code: zone.code, name: zone.name },
+      unitId: filedUnit,
+      zone: zone ? { id: zone.id, code: zone.code, name: zone.name } : null,
       sheet: { ...pendingTextFields(), ...fields },
     });
     idRef.current = created;
@@ -255,7 +348,17 @@ export function KaizenForm({
   }, [flush]);
 
   const photo = useMutation({
-    mutationFn: async ({ kind, image, live }: { kind: KaizenPhotoKind; image: ProcessedImage; live: boolean }) => {
+    mutationFn: async ({
+      kind,
+      image,
+      live,
+      edit,
+    }: {
+      kind: KaizenPhotoKind;
+      image: ProcessedImage;
+      live: boolean;
+      edit: LocalKaizenPhotoEdit | null;
+    }) => {
       const kaizenId = await save.mutateAsync(pendingTextFields() ?? {});
       await addLocalKaizenPhoto(database, {
         kaizenId,
@@ -266,17 +369,32 @@ export function KaizenForm({
         width: image.width,
         height: image.height,
         isLiveCapture: live,
+        edit,
       });
     },
-    onSuccess: () => {
+    onSuccess: (_done, { kind }) => {
       setCamera(null);
-      void refresh();
+      // The photo now on the sheet, under its step's header at the top: camera or gallery alike.
+      void refresh().then(() => requestAnimationFrame(() => showAtTop(stepRefs.current[photoStepIndex(kind)])));
+    },
+  });
+  /** A photo on the sheet back in the editor: its original and edits if it has them, else itself. */
+  const reopenPhoto = useMutation({
+    mutationFn: async ({ kind, shown }: { kind: KaizenPhotoKind; shown: LocalKaizenPhoto }) => {
+      const edit = await getLocalKaizenPhotoEdit(database, shown.id);
+      setEditing({
+        kind,
+        source: edit?.original ?? { uri: shown.localFileUri!, width: shown.width!, height: shown.height! },
+        ...(edit ? { steps: edit.steps } : {}),
+        fresh: null,
+        live: shown.isLiveCapture === 1,
+      });
     },
   });
   const gallery = useMutation({
     mutationFn: async (kind: KaizenPhotoKind) => {
       const image = await pickFromGallery();
-      if (image) await photo.mutateAsync({ kind, image, live: false });
+      if (image) setEditing({ kind, source: image, fresh: image, live: false });
     },
   });
   const removePhoto = useMutation({
@@ -298,12 +416,53 @@ export function KaizenForm({
     },
   });
 
+  // Delete draft sits in the header, in line with the title (owner, 2026-11-29), and asks first.
+  // Not over the camera, and taken away with the form, so it never outlives its draft.
+  // R-94: a Kaizen taken back after submitting is a draft again, but it was filed: no Delete.
+  const isDraft = kaizen.data?.status === 'DRAFT' && !kaizen.data.submittedAt;
+  const discardRef = useRef(discard);
+  discardRef.current = discard;
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight:
+        isDraft && !camera
+          ? () => (
+              <HeaderAction
+                icon="delete"
+                testID="kaizen-delete-draft"
+                title={t.deleteDraft}
+                variant="danger"
+                accessibilityLabel={t.deleteDraftQuestion}
+                onPress={() =>
+                  Alert.alert(t.deleteDraft, t.deleteDraftQuestion, [
+                    { text: t.keep, style: 'cancel' },
+                    {
+                      text: t.deleteDraft,
+                      style: 'destructive',
+                      onPress: () => {
+                        if (discardRef.current.isPending) return;
+                        haptic.destroyed();
+                        discardRef.current.mutate();
+                      },
+                    },
+                  ])
+                }
+              />
+            )
+          : undefined,
+    });
+  }, [camera, isDraft, navigation, t]);
+  useEffect(() => () => navigation.setOptions({ headerRight: undefined }), [navigation]);
+
   const submit = useMutation({
     mutationFn: async () => {
       const kaizenId = await save.mutateAsync(pendingTextFields() ?? {});
       dirty.current.clear();
       const saved = await getLocalKaizen(database, kaizenId);
-      const { missing } = formProgress(saved?.sheet ?? {}, { before: Boolean(saved?.before), after: Boolean(saved?.after) });
+      const { missing } = formProgress(
+        { ...saved?.sheet, zoneId: saved?.zoneId ?? null },
+        { before: Boolean(saved?.before), after: Boolean(saved?.after) },
+      );
       if (missing.size > 0) {
         refuse([...missing] as KaizenRequiredField[]);
         return null;
@@ -320,6 +479,69 @@ export function KaizenForm({
     },
   });
 
+  /** The scroll content's node, to measure a step against whatever the scroll position. */
+  function contentNode(): View | null {
+    return (scroller.current as unknown as { getInnerViewRef?: () => View | null } | null)?.getInnerViewRef?.() ?? null;
+  }
+
+  /**
+   * Opens a step, by Next or by its own header in any order, and slides its header to the top
+   * of the screen from where it is now. The step closing above it would otherwise pull the form
+   * up under the worker, so the scroll would start somewhere further down: the chosen step is
+   * first held where the worker saw it, then scrolled. Its place is measured live, not taken
+   * from a layout event, which the web does not send when a step only moves.
+   */
+  function openStep(index: number) {
+    afterOpen.current = null;
+    const step = stepRefs.current[index];
+    const content = contentNode();
+    const go = (onScreen: number | null) => {
+      pinned.current = { index, onScreen };
+      setOpen(index);
+    };
+    if (!step || !content) return go(null);
+    step.measureLayout(content, (_x, y) => go(y - scrollY.current), () => go(null));
+  }
+
+  // Before the screen paints the step just opened: hold it in place, then slide it to the top.
+  useLayoutEffect(() => {
+    const waiting = pinned.current;
+    if (!waiting || waiting.index !== open) return;
+    pinned.current = null;
+    const step = stepRefs.current[waiting.index];
+    const content = contentNode();
+    const view = scroller.current;
+    if (!step || !content || !view) return;
+    let frame = 0;
+    step.measureLayout(
+      content,
+      (_x, y) => {
+        if (waiting.onScreen !== null) view.scrollTo({ y: Math.max(0, y - waiting.onScreen), animated: false });
+        frame = requestAnimationFrame(() => view.scrollTo({ y: Math.max(0, y - theme.space.sm), animated: true }));
+      },
+      () => undefined,
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [open]);
+
+  /**
+   * Puts a box at the top of the form at once, measured live so the web and a phone land alike.
+   * For a form drawn anew (back from the camera) or one that just got shorter (the calculator
+   * folding), where the scroll would otherwise sit at the top or be pinned to the bottom.
+   */
+  function showAtTop(node: View | null | undefined, animated = false) {
+    landOnTop(scroller.current, node, theme.space.sm, animated);
+  }
+
+  // The camera covers the whole form, so the form is drawn again when it closes: back at the
+  // photo's step, not the top, whether a photo was taken or not.
+  useLayoutEffect(() => {
+    const was = cameraWas.current;
+    cameraWas.current = camera;
+    if (camera || !was) return;
+    showAtTop(stepRefs.current[photoStepIndex(was)]);
+  }, [camera]);
+
   /** A refused Submit: open the first step with a gap, then show and focus its first box. */
   function refuse(missing: KaizenRequiredField[]) {
     haptic.refused();
@@ -335,11 +557,60 @@ export function KaizenForm({
     }
   }
 
+  /** The calculator writes the two rupee boxes: a pending hand edit to either is dropped. */
+  function takeSaving(annualSaving: string, implementationCost: string) {
+    for (const field of ['annualSaving', 'implementationCost'] as const) {
+      clearTimeout(timers.current.get(field));
+      timers.current.delete(field);
+      dirty.current.delete(field);
+    }
+    setTexts((all) => (all ? { ...all, annualSaving, implementationCost } : all));
+    setFieldError((errors) => ({ ...errors, annualSaving: undefined, implementationCost: undefined }));
+  }
+
+  /**
+   * The first year against the years after (owner, 2026-11-30): the cost to implement is paid
+   * once, so it comes off the first year's saving only. Shown once an annual saving is in.
+   */
+  function yearSplit() {
+    const annual = texts?.annualSaving?.trim() ? Number(texts.annualSaving) : NaN;
+    const cost = texts?.implementationCost?.trim() ? Number(texts.implementationCost) : 0;
+    if (!Number.isFinite(annual) || !Number.isFinite(cost)) return null;
+    return (
+      <View>
+        <Label>{`${t.calc.firstYear}: ${formatRupees(firstYearSaving(annual, cost))}`}</Label>
+        <Muted>{t.calc.firstYearHint}</Muted>
+        <Label>{`${t.calc.laterYears}: ${formatRupees(annual)}`}</Label>
+        <Muted>{t.calc.laterYearsHint}</Muted>
+      </View>
+    );
+  }
+
+  /** The calculator's working as last written, or as saved. */
+  function savedCalc(): KaizenSavingCalc | null {
+    return calcRef.current !== undefined ? calcRef.current : (savedRef.current.savingCalc ?? null);
+  }
+
+  /**
+   * An annual saving typed by hand drops the calculator's working, which no longer explains
+   * it; one that still equals the calculator's total (a late save of the same figure) keeps it.
+   */
+  function withWorking(fields: KaizenFields): KaizenFields {
+    const calc = savedCalc();
+    if (fields.savingCalc === undefined && fields.annualSaving !== undefined && calc) {
+      if (savingSummary(calc.lines)?.annualSaving !== fields.annualSaving) fields = { ...fields, savingCalc: null };
+    }
+    if (fields.savingCalc !== undefined) calcRef.current = fields.savingCalc;
+    return fields;
+  }
+
   /** A text box's value as the sheet stores it; `undefined` ⇒ it cannot be saved as typed. */
   function parse(field: KaizenTextField, raw: string): KaizenFields[KaizenTextField] | undefined {
     const value = raw.trim();
     if (value === '') return null;
-    if (field === 'implementedOn') return isoDateSchema.safeParse(value).success ? value : undefined;
+    if (field === 'implementedOn' || field === 'targetDate') {
+      return isoDateSchema.safeParse(value).success ? value : undefined;
+    }
     if (RUPEES.has(field)) {
       const rupees = Number(value.replace(/[₹,\s]/g, ''));
       return Number.isFinite(rupees) && rupees >= 0 ? rupees : undefined;
@@ -384,24 +655,62 @@ export function KaizenForm({
         prompt={t.cameraPrompt(camera)}
         onCaptured={(image) => {
           haptic.captured();
-          return photo.mutateAsync({ kind: camera, image, live: true });
+          setEditing({ kind: camera, source: image, fresh: image, live: true });
+          setCamera(null);
         }}
         onCancel={() => setCamera(null)}
       />
     );
   }
   if (!texts) return null;
-  if (id === null && zones.data && zones.data.length === 0) {
+  if (!anyUnit && id === null && filedUnit === null) {
     return <Slip title={t.noZone} />;
+  }
+
+  // Which Unit: a Super Admin's list, whether first or back in the sheet's first step.
+  const filing = (
+    <SelectField
+      label={t.unit}
+      searchable
+      options={(units.data ?? []).map((unit) => ({ value: unit.id, label: unit.name }))}
+      value={unitId}
+      onChange={(value) => {
+        setUnitId(value);
+        zoneRef.current = null;
+        setZoneId(null);
+      }}
+    />
+  );
+  // The sheet opens once it has somewhere to be filed.
+  if (anyUnit && id === null && unitId === null) {
+    return (
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Card>
+          <Label>{t.chooseFiling}</Label>
+          {filing}
+        </Card>
+        {units.data?.length === 0 ? (
+          <>
+            <Slip title={t.noUnits} />
+            {/* A Consultant serves Units; only a Super Admin makes one. */}
+            {filesForOthers ? <Button title={t.newUnit} icon="add" onPress={() => router.push('/manage/new-unit')} /> : null}
+          </>
+        ) : null}
+      </ScrollView>
+    );
   }
 
   const current: LocalKaizen | null = kaizen.data ?? null;
   const sheet: KaizenFields = { ...current?.sheet, ...ticks.current, ...pendingTextFields() };
   const resubmitting = current?.status === 'SENT_BACK';
-  const progress = formProgress(sheet, { before: Boolean(current?.before), after: Boolean(current?.after) });
+  const progress = formProgress({ ...sheet, zoneId }, { before: Boolean(current?.before), after: Boolean(current?.after) });
   const { missing } = progress;
   const missingNames = [...missing].map((item) =>
-    item === 'horizontalDeployment' ? t.step.horizontal : t.field[item as KaizenTextField],
+    item === 'horizontalDeployment'
+      ? t.step.horizontal
+      : item === 'zoneOrDepartment'
+        ? t.zoneOrDepartment
+        : t.field[item as KaizenTextField],
   );
 
   const toggle = <T extends string>(field: 'wastes' | 'parameters', value: T) => {
@@ -412,10 +721,14 @@ export function KaizenForm({
   };
 
   const textField = (field: KaizenTextField) => {
-    const item = field as KaizenRequiredField;
-    const isRequired = REQUIRED_TEXT.has(field);
-    const hint = t.hint[field];
-    const error = fieldError[field] ?? (isRequired ? required.error(item, t.requiredError, !missing.has(item)) : undefined);
+    // The department box stands for the either-or rule: a refused Submit lands on it.
+    const item = (field === 'department' ? 'zoneOrDepartment' : field) as KaizenRequiredField;
+    const isRequired = REQUIRED_TEXT.has(item);
+    // Filled by the calculator: read-only, changed only by changing the calculation (owner, 2026-11-29).
+    const locked = RUPEES.has(field) && savedCalc() !== null;
+    const hint = locked ? t.fromCalculator : t.hint[field];
+    const message = field === 'department' ? t.zoneOrDepartmentError : t.requiredError;
+    const error = fieldError[field] ?? (isRequired ? required.error(item, message, !missing.has(item)) : undefined);
     return (
       <Field
         key={field}
@@ -423,6 +736,7 @@ export function KaizenForm({
         label={t.field[field]}
         value={texts[field]}
         multiline={MULTILINE.has(field)}
+        editable={!locked}
         keyboardType={RUPEES.has(field) ? 'decimal-pad' : 'default'}
         {...(isRequired ? { inputRef: required.input(item) } : {})}
         {...(hint ? { hint } : {})}
@@ -439,15 +753,18 @@ export function KaizenForm({
   };
 
   /**
-   * The date from Android's own calendar (#10), never typed: it cannot be in the future or
-   * malformed. Stored as before, `YYYY-MM-DD` in IST. Saved the moment it is set, like a tick.
+   * A date from Android's own calendar (#10), never typed, so it cannot be malformed; the
+   * day of implementation cannot be in the future either, while a target date usually is.
+   * Stored as before, `YYYY-MM-DD` in IST. Saved the moment it is set, like a tick. The
+   * target date is optional, so it can be cleared; the picker itself has no "none".
    */
-  const dateField = () => {
-    const value = texts.implementedOn;
-    const label = t.field.implementedOn;
-    return (
+  const dateField = (field: 'implementedOn' | 'targetDate') => {
+    const value = texts[field];
+    const label = t.field[field];
+    const pick = (
       <Pressable
-        testID="kaizen-implementedOn"
+        key={field}
+        testID={`kaizen-${field}`}
         accessibilityRole="button"
         accessibilityLabel={value ? `${label}: ${formatDate(value)}` : label}
         onPress={() =>
@@ -455,21 +772,37 @@ export function KaizenForm({
             // Noon in IST, so the day it shows is the day stored, whatever the phone's zone.
             value: value ? new Date(`${value}T12:00:00+05:30`) : new Date(),
             mode: 'date',
-            maximumDate: new Date(),
+            ...(field === 'implementedOn' ? { maximumDate: new Date() } : {}),
             onChange: (event, date) => {
               const key = event.type === 'set' && date ? istDateKey(date) : null;
               if (!key) return;
-              setTexts((all) => (all ? { ...all, implementedOn: key } : all));
-              if (key !== (savedRef.current.implementedOn ?? null)) save.mutate({ implementedOn: key });
+              setTexts((all) => (all ? { ...all, [field]: key } : all));
+              if (key !== (savedRef.current[field] ?? null)) save.mutate({ [field]: key } as KaizenFields);
             },
           })
         }
       >
         {/* The text box's own look, so it reads as one more box on the form. */}
         <View pointerEvents="none">
-          <Field label={label} value={value ? formatDate(value) : ''} editable={false} />
+          <Field label={label} value={value ? formatDate(value) : ''} editable={false} trailingIcon="calendar-today" />
         </View>
       </Pressable>
+    );
+    if (field !== 'targetDate' || !value) return pick;
+    return (
+      <View key={field}>
+        {pick}
+        <Button
+          icon="close"
+          title={t.clearDate}
+          variant="secondary"
+          accessibilityLabel={`${t.clearDate}: ${label}`}
+          onPress={() => {
+            setTexts((all) => (all ? { ...all, targetDate: '' } : all));
+            if ((savedRef.current.targetDate ?? null) !== null) save.mutate({ targetDate: null });
+          }}
+        />
+      </View>
     );
   };
 
@@ -488,6 +821,15 @@ export function KaizenForm({
         ) : (
           <Text style={styles.photoHint}>{kind === 'BEFORE' ? t.beforeHint : t.afterHint}</Text>
         )}
+        {shown?.localFileUri && shown.width && shown.height ? (
+          <Button
+            title={t.editPhoto}
+            icon="edit"
+            variant="secondary"
+            busy={reopenPhoto.isPending}
+            onPress={() => reopenPhoto.mutate({ kind, shown })}
+          />
+        ) : null}
         {/* Camera or gallery, side by side, always: either is fine for a Kaizen (R-48). */}
         <View style={styles.buttons}>
           <View style={styles.flex}>
@@ -525,17 +867,28 @@ export function KaizenForm({
       case 'details':
         return (
           <>
-            {id === null && (zones.data?.length ?? 0) > 1 ? (
-              <SelectField
-                label={t.zone}
-                options={(zones.data ?? []).map((z) => ({ value: z.id, label: zoneDisplayLabel(z.code, z.name) }))}
-                value={zoneId}
-                onChange={setZoneId}
-              />
-            ) : null}
+            {anyUnit && id === null ? filing : null}
+            <SelectField
+              label={t.zoneOptional}
+              searchable
+              options={[
+                { value: '', label: t.noZoneChoice },
+                // Its own Zone stays on the list even if since archived, or the list is offline.
+                ...(current?.zoneId && !zoneOptions?.some((z) => z.id === current.zoneId)
+                  ? [{ value: current.zoneId, label: zoneDisplayLabel(current.zoneCode, current.zoneName) }]
+                  : []),
+                ...(zoneOptions ?? []).map((z) => ({ value: z.id, label: zoneDisplayLabel(z.code, z.name) })),
+              ]}
+              value={zoneId ?? (noZonePicked ? '' : null)}
+              onChange={(value) => {
+                setNoZonePicked(value === '');
+                refile.mutate(value || null);
+              }}
+            />
+            {textField('department')}
             {textField('machine')}
             {textField('lineArea')}
-            {dateField()}
+            {dateField('implementedOn')}
           </>
         );
       case 'team':
@@ -545,6 +898,7 @@ export function KaizenForm({
           <>
             {textField('theme')}
             {textField('target')}
+            {dateField('targetDate')}
           </>
         );
       case 'problem':
@@ -594,8 +948,26 @@ export function KaizenForm({
         return (
           <>
             {textField('benefits')}
+            <View ref={calcBox} collapsable={false}>
+              <SavingCalculator
+                initial={savedCalc()?.lines ?? null}
+                initialCost={savedRef.current.implementationCost ?? null}
+                t={t.calc}
+                onFold={() => showAtTop(calcBox.current)}
+                onUse={({ annualSaving, implementationCost, savingCalc }) => {
+                  takeSaving(String(annualSaving), String(implementationCost));
+                  save.mutate({ annualSaving, implementationCost, savingCalc });
+                }}
+                onClear={() => {
+                  // the last saving was crossed off: the rupee boxes it filled go with it
+                  takeSaving('', '');
+                  save.mutate({ annualSaving: null, implementationCost: null, savingCalc: null });
+                }}
+              />
+            </View>
             {textField('annualSaving')}
             {textField('implementationCost')}
+            {yearSplit()}
           </>
         );
       case 'people':
@@ -611,132 +983,160 @@ export function KaizenForm({
   };
 
   const submitTitle = resubmitting ? t.resubmit : t.submit;
-  const error = submit.error ?? save.error ?? photo.error ?? gallery.error ?? removePhoto.error ?? discard.error;
+  const error = submit.error ?? save.error ?? refile.error ?? photo.error ?? reopenPhoto.error ?? gallery.error ?? removePhoto.error ?? discard.error;
   const ready = progress.requiredLeft === 0;
 
   return (
-    <View style={styles.column}>
-      <View style={styles.progressStrip}>
-        <Text style={styles.progressText}>
-          {t.progress(progress.done, progress.total)} · {ready ? t.readyToSubmit : t.requiredLeft(progress.requiredLeft)}
-        </Text>
-        <View style={styles.meter} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {/* M5: the step it gains slides in over the one motion; reduced motion makes it instant. */}
-          <Animated.View
-            style={[
-              styles.meterFill,
-              { transform: [{ scaleX: progress.done / progress.total }], transitionProperty: 'transform', ...transition },
-              reduced && { transitionDuration: 0 },
-            ]}
-          />
-        </View>
-      </View>
-      <ScrollView
-        ref={(node) => {
-          scroller.current = node;
-          required.scroll(node);
-        }}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* The one slip: the Coordinator's reason. A refused Submit is a banner (S3). */}
-        {resubmitting && current?.reviewComment ? (
-          <Slip title={`${t.status.SENT_BACK} · ${t.coordinator}`}>
-            <SlipText>{current.reviewComment}</SlipText>
-          </Slip>
-        ) : null}
-        <ErrorBanner message={attempted && missingNames.length > 0 ? t.missingBanner(missingNames.length, missingNames.join(', ')) : null} />
-        <Muted>{t.savedAsYouGo}</Muted>
-
-        {KAIZEN_STEPS.map((step, index) => {
-          const isOpen = open === index;
-          const state = progress.states[index]!;
-          const flagged = attempted && state === 'required';
-          return (
-            <View
-              key={step}
-              onLayout={(event) => {
-                const waiting = afterOpen.current;
-                if (!waiting || waiting.index !== index || !isOpen) return;
-                afterOpen.current = null;
-                waiting.run(event.nativeEvent.layout.y);
-              }}
-            >
-              <Card style={styles.stepCard} {...(flagged ? { rail: 'crit' as const } : {})}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: isOpen }}
-                  onPress={() => setOpen(isOpen ? -1 : index)}
-                  style={({ pressed }) => [styles.stepHead, pressed && styles.stepHeadPressed]}
-                >
-                  <Text style={styles.stepNo}>{String(index + 1).padStart(2, '0')}</Text>
-                  <Text style={styles.stepTitle}>{t.step[step]}</Text>
-                  <Text
-                    style={[
-                      styles.stepState,
-                      state === 'required' && styles.stepRequired,
-                      flagged && styles.stepMissing,
-                      state === 'done' && styles.stepDone,
-                    ]}
-                  >
-                    {state === 'done' ? t.done : state === 'required' ? t.required : t.optional}
-                  </Text>
-                </Pressable>
-                {isOpen ? (
-                  // Fades in as it opens (M2): no height animation, which fights the keyboard.
-                  <Animated.View entering={fadeIn} style={styles.stepBody}>
-                    {body(step)}
-                    {index < KAIZEN_STEPS.length - 1 ? (
-                      <Button
-                        title={t.next}
-                        icon="arrow-downward"
-                        variant="secondary"
-                        onPress={() => {
-                          // Scroll once the next step has opened and laid out: its header to the top.
-                          afterOpen.current = {
-                            index: index + 1,
-                            run: (y) => scroller.current?.scrollTo({ y: Math.max(0, y - theme.space.sm), animated: true }),
-                          };
-                          setOpen(index + 1);
-                        }}
-                      />
-                    ) : null}
-                  </Animated.View>
-                ) : null}
-              </Card>
-            </View>
-          );
-        })}
-
-        {/* Destructive, so after every step and well apart from Submit, and it asks first (plan 2.3). */}
-        {current?.status === 'DRAFT' ? (
-          <View style={styles.discard}>
-            <ConfirmAction
-              title={t.deleteDraft}
-              icon="delete"
-              question={t.deleteDraftQuestion}
-              confirmLabel={t.deleteDraft}
-              keepLabel={t.keep}
-              busy={discard.isPending}
-              onConfirm={() => {
-                haptic.destroyed();
-                discard.mutate();
-              }}
+    <LandOnTopContext.Provider value={showAtTop}>
+      <View style={styles.column}>
+        <View style={styles.progressStrip}>
+          <Text style={styles.progressText}>
+            {t.progress(progress.done, progress.total)} · {ready ? t.readyToSubmit : t.requiredLeft(progress.requiredLeft)}
+          </Text>
+          <View style={styles.meter} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {/* M5: the step it gains slides in over the one motion; reduced motion makes it instant. */}
+            <Animated.View
+              style={[
+                styles.meterFill,
+                { transform: [{ scaleX: progress.done / progress.total }], transitionProperty: 'transform', ...transition },
+                reduced && { transitionDuration: 0 },
+              ]}
             />
           </View>
-        ) : null}
-        <ErrorBanner message={error?.message ?? null} />
-        <View style={styles.submit}>
-          <Button testID="kaizen-submit" quiet title={submitTitle} icon="send" busy={submit.isPending} onPress={() => submit.mutate()} />
         </View>
-      </ScrollView>
-      <KaizenPhotoViewer
-        photos={{ BEFORE: photoUri(current?.before), AFTER: photoUri(current?.after) }}
-        kind={viewing}
-        onClose={() => setViewing(null)}
-      />
-    </View>
+        <ScrollView
+          ref={(node) => {
+            scroller.current = node;
+            required.scroll(node);
+          }}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          onScroll={(event) => {
+            scrollY.current = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+        >
+          {/* The one slip: the Coordinator's reason. A refused Submit is a banner (S3). */}
+          {resubmitting && current?.reviewComment ? (
+            <Slip title={`${t.status.SENT_BACK} · ${t.coordinator}`}>
+              <SlipText>{current.reviewComment}</SlipText>
+            </Slip>
+          ) : null}
+          <ErrorBanner message={attempted && missingNames.length > 0 ? t.missingBanner(missingNames.length, missingNames.join(', ')) : null} />
+          <Muted>{t.savedAsYouGo}</Muted>
+
+          {KAIZEN_STEPS.map((step, index) => {
+            const isOpen = open === index;
+            const state = progress.states[index]!;
+            const flagged = attempted && state === 'required';
+            return (
+              <View
+                key={step}
+                ref={(node) => {
+                  stepRefs.current[index] = node;
+                }}
+                collapsable={false}
+                onLayout={(event) => {
+                  const waiting = afterOpen.current;
+                  if (!waiting || waiting.index !== index || !isOpen) return;
+                  afterOpen.current = null;
+                  waiting.run(event.nativeEvent.layout.y);
+                }}
+              >
+                <Card style={styles.stepCard} {...(flagged ? { rail: 'crit' as const } : {})}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isOpen }}
+                    onPress={() => {
+                      if (isOpen) {
+                        afterOpen.current = null;
+                        pinned.current = null;
+                        setOpen(-1);
+                      } else {
+                        openStep(index);
+                      }
+                    }}
+                    style={({ pressed }) => [styles.stepHead, pressed && styles.stepHeadPressed]}
+                  >
+                    <Text style={styles.stepNo}>{String(index + 1).padStart(2, '0')}</Text>
+                    <Text style={styles.stepTitle}>{t.step[step]}</Text>
+                    <Text
+                      style={[
+                        styles.stepState,
+                        state === 'required' && styles.stepRequired,
+                        flagged && styles.stepMissing,
+                        state === 'done' && styles.stepDone,
+                      ]}
+                    >
+                      {state === 'done' ? t.done : state === 'required' ? t.required : t.optional}
+                    </Text>
+                  </Pressable>
+                  {isOpen ? (
+                    // Fades in as it opens (M2): no height animation, which fights the keyboard.
+                    <Animated.View entering={fadeIn} style={styles.stepBody}>
+                      {body(step)}
+                      {index < KAIZEN_STEPS.length - 1 ? (
+                        <Button
+                          title={t.next}
+                          icon="arrow-downward"
+                          variant="secondary"
+                          onPress={() => openStep(index + 1)}
+                        />
+                      ) : null}
+                    </Animated.View>
+                  ) : null}
+                </Card>
+              </View>
+            );
+          })}
+
+          {/* A `cause` is the phone's own database failing (Drizzle's message is only the query):
+              a sentence the person can act on, with the database's words beneath for whoever
+              reads the screenshot. Any other error is already written for people. */}
+          <ErrorBanner
+            message={error ? (error.cause ? t.notSaved : error.message) : null}
+            detail={error?.cause ? String(error.cause) : null}
+          />
+          <View style={styles.submit}>
+            <Button testID="kaizen-submit" quiet title={submitTitle} icon="send" busy={submit.isPending} onPress={() => submit.mutate()} />
+          </View>
+        </ScrollView>
+        <KaizenPhotoViewer
+          photos={{ BEFORE: photoUri(current?.before), AFTER: photoUri(current?.after) }}
+          kind={viewing}
+          onClose={() => setViewing(null)}
+        />
+        {editing ? (
+          <KaizenPhotoEditor
+            source={editing.source}
+            {...(editing.steps ? { steps: editing.steps } : {})}
+            onCancel={() => {
+              if (editing.fresh) void discardProcessedPhoto(editing.fresh.uri);
+              setEditing(null);
+            }}
+            onDone={(edited) => {
+              const image = edited?.image ?? editing.fresh;
+              if (image) {
+                photo.mutate({
+                  kind: editing.kind,
+                  image,
+                  live: editing.live,
+                  // The source stays on the device as the original, so this can be undone later.
+                  edit: edited ? { original: editing.source, steps: edited.steps } : null,
+                });
+              }
+              setEditing(null);
+            }}
+          />
+        ) : null}
+      </View>
+    </LandOnTopContext.Provider>
   );
+}
+
+/** The step a photo belongs to. */
+function photoStepIndex(kind: KaizenPhotoKind): number {
+  return KAIZEN_STEPS.indexOf(kind === 'BEFORE' ? 'before' : 'after');
 }
 
 /** For the viewer: the file, `undefined` while only the server has it, `null` for none. */
@@ -782,7 +1182,6 @@ const useStyles = createThemedStyles((theme) => ({
   missingNote: { fontFamily: theme.family.semibold, fontSize: 12.5, lineHeight: 18, color: theme.color.needsSupport },
   buttons: { flexDirection: 'row', gap: theme.space.sm },
   flex: { flex: 1 },
-  discard: { marginTop: theme.space.lg },
   submit: { marginTop: theme.space.lg },
   progressStrip: { gap: 6, paddingBottom: theme.space.sm, marginBottom: theme.space.sm, borderBottomWidth: 1, borderBottomColor: theme.color.rule },
   progressText: { fontFamily: theme.family.semibold, fontSize: theme.font.sm, lineHeight: 18, color: theme.color.ink },

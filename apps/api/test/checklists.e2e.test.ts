@@ -12,6 +12,7 @@ import {
   type Page,
   type QuestionTranslation,
   type Role,
+  type SyncCatalogue,
 } from '@audit5s/contracts';
 import { QUEUES } from '../src/infrastructure/queue/queue.service';
 import {
@@ -132,6 +133,56 @@ describe('publishing', () => {
     expect(superseded.supersededAt).not.toBeNull();
   });
 
+  it('switches back to an earlier version by publishing it again', async () => {
+    const v1 = await importDraft('Premises');
+    await world.request('POST', `${base}/checklist-versions/${v1.id}/publish`, { token: token() });
+    const v2 = await importDraft('Premises', (section, position) =>
+      section === 1 && position === 1 ? 'Premises S1 Q1 revised' : `Premises S${section} Q${position}`,
+    );
+    await world.request('POST', `${base}/checklist-versions/${v2.id}/publish`, { token: token() });
+
+    const back = await world.request('POST', `${base}/checklist-versions/${v1.id}/publish`, {
+      token: token(),
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(201);
+
+    const listed = await world.request(
+      'GET',
+      `${base}/checklist-versions?templateId=${v1.templateId}&limit=50`,
+      { token: token() },
+    );
+    const versions = (listed.body as Page<ChecklistVersion>).data;
+    const first = versions.find((version) => version.id === v1.id)!;
+    expect(first.status).toBe('PUBLISHED');
+    expect(first.supersededByVersionId).toBeNull();
+    expect(versions.find((version) => version.id === v2.id)!.status).toBe('SUPERSEDED');
+  });
+
+  it('publishes two versions chosen at once one after the other, never two at a time', async () => {
+    const v1 = await importDraft('Premises');
+    await world.request('POST', `${base}/checklist-versions/${v1.id}/publish`, { token: token() });
+    const v2 = await importDraft('Premises', (section, position) =>
+      section === 1 && position === 1 ? 'Premises S1 Q1 revised' : `Premises S${section} Q${position}`,
+    );
+    await world.request('POST', `${base}/checklist-versions/${v2.id}/publish`, { token: token() });
+    const v3 = await importDraft('Premises', (section, position) =>
+      section === 2 && position === 1 ? 'Premises S2 Q1 revised' : `Premises S${section} Q${position}`,
+    );
+
+    const both = await Promise.all(
+      [v1, v3].map((version) =>
+        world.request('POST', `${base}/checklist-versions/${version.id}/publish`, { token: token() }),
+      ),
+    );
+    expect(both.map((response) => response.status)).toEqual([201, 201]);
+
+    const { rows } = await world.owner.query(
+      `SELECT count(*)::int AS n FROM checklist_version WHERE template_id = $1 AND status = 'PUBLISHED'`,
+      [v1.templateId],
+    );
+    expect(rows[0].n).toBe(1);
+  });
+
   it('shows the template’s currently published version in the catalogue', async () => {
     const draft = await importDraft('Premises');
     await world.request('POST', `${base}/checklist-versions/${draft.id}/publish`, {
@@ -146,6 +197,7 @@ describe('publishing', () => {
     )!;
     expect(template.publishedVersionId).toBe(draft.id);
     expect(template.publishedVersionNumber).toBe(1);
+    expect(template.publishedTotalQuestions).toBe(50);
   });
 });
 
@@ -324,6 +376,23 @@ describe('who may read the catalogue (D2)', () => {
     }
   });
 
+  it('shows a draft to the Super Admin alone', async () => {
+    const draft = await importDraft('Premises', (section, position) => `Revised ${section}.${position}`);
+    const sees = await world.request('GET', `${base}/checklist-versions`, { token: token() });
+    expect((sees.body as Page<ChecklistVersion>).data.map((v) => v.id)).toContain(draft.id);
+
+    for (const role of ['CONSULTANT', 'COORDINATOR', 'ZONE_LEADER'] as Role[]) {
+      const auth = { token: world.actors[role].accessToken };
+      const list = await world.request('GET', `${base}/checklist-versions`, auth);
+      const statuses = (list.body as Page<ChecklistVersion>).data.map((v) => v.status);
+      expect(statuses, role).toEqual(['PUBLISHED']);
+      const asked = await world.request('GET', `${base}/checklist-versions?status=DRAFT`, auth);
+      expect((asked.body as Page<ChecklistVersion>).data, role).toEqual([]);
+      const detail = await world.request('GET', `${base}/checklist-versions/${draft.id}`, auth);
+      expect(detail.status, role).toBe(404);
+    }
+  });
+
   it('lets nobody but a Super Admin publish, deactivate or import', async () => {
     const versions = await world.request('GET', `${base}/checklist-versions`, { token: token() });
     const version = (versions.body as Page<ChecklistVersion>).data[0]!;
@@ -357,5 +426,131 @@ describe('who may read the catalogue (D2)', () => {
     expect((response.body as ChecklistTemplate).description).toBe(
       'Outdoor areas, roads and the scrap yard',
     );
+  });
+});
+
+describe('paging the version list', () => {
+  beforeEach(clearChecklists);
+
+  it('walks every version once, departments in order and newest first, page by page', async () => {
+    // Two departments share a sort order, so the tie-break is exercised too.
+    for (const [code, sortOrder] of [['B_DEPT', 0], ['A_DEPT', 0], ['C_DEPT', 1]] as const) {
+      const { rows } = await world.owner.query(
+        `INSERT INTO checklist_template (code, name, sort_order) VALUES ($1, $1, $2) RETURNING id`,
+        [code, sortOrder],
+      );
+      for (let n = 1; n <= 4; n += 1) {
+        await world.owner.query(
+          `INSERT INTO checklist_version (template_id, version_number, total_questions, content_hash)
+           VALUES ($1, $2, 50, $3)`,
+          [rows[0].id, n, `${code}-${n}`],
+        );
+      }
+    }
+    const { rows: expected } = await world.owner.query(
+      `SELECT v.template_id || ':' || v.version_number AS key FROM checklist_version v
+       JOIN checklist_template t ON t.id = v.template_id ORDER BY t.sort_order, t.id, v.version_number DESC`,
+    );
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await world.request(
+        'GET',
+        `${base}/checklist-versions?limit=5${cursor ? `&cursor=${cursor}` : ''}`,
+        { token: token() },
+      );
+      const body = page.body as Page<ChecklistVersion>;
+      seen.push(...body.data.map((version) => `${version.templateId}:${version.versionNumber}`));
+      cursor = body.nextCursor;
+    } while (cursor);
+
+    expect(seen).toEqual(expected.map((row) => row.key));
+    expect(seen).toHaveLength(12);
+  });
+});
+
+describe('a hidden department (R-89)', () => {
+  let template: ChecklistTemplate;
+  let version: ChecklistVersion;
+
+  beforeEach(async () => {
+    await clearChecklists();
+    const draft = await importDraft('Premises');
+    await world.request('POST', `${base}/checklist-versions/${draft.id}/publish`, {
+      token: token(),
+    });
+    const templates = await world.request('GET', `${base}/checklist-templates`, { token: token() });
+    template = (templates.body as Page<ChecklistTemplate>).data[0]!;
+    version = draft;
+  });
+
+  const hide = (isActive: boolean) =>
+    world.request('PATCH', `${base}/checklist-templates/${template.id}`, {
+      token: token(),
+      body: { isActive },
+    });
+
+  it('leaves no trace of it for anyone but a Super Admin', async () => {
+    expect((await hide(false)).status).toBe(200);
+
+    for (const role of ['CONSULTANT', 'COORDINATOR', 'ZONE_LEADER'] as Role[]) {
+      const as = { token: world.actors[role].accessToken };
+      const templates = await world.request('GET', `${base}/checklist-templates`, as);
+      expect((templates.body as Page<ChecklistTemplate>).data, `${role} templates`).toHaveLength(0);
+      const one = await world.request('GET', `${base}/checklist-templates/${template.id}`, as);
+      expect(one.status, `${role} template`).toBe(404);
+      const versions = await world.request('GET', `${base}/checklist-versions`, as);
+      expect((versions.body as Page<ChecklistVersion>).data, `${role} versions`).toHaveLength(0);
+      const detail = await world.request('GET', `${base}/checklist-versions/${version.id}`, as);
+      expect(detail.status, `${role} version`).toBe(404);
+      const catalogue = await world.request('GET', `${base}/sync/catalogue`, as);
+      expect(catalogue.status, `${role} catalogue`).toBe(200);
+      {
+        const body = catalogue.body as SyncCatalogue;
+        expect(body.checklistTemplates.map((t) => t.id), `${role} catalogue`).not.toContain(template.id);
+        expect(body.checklistVersions.map((v) => v.id), `${role} catalogue`).not.toContain(version.id);
+      }
+    }
+
+    const mine = await world.request('GET', `${base}/checklist-templates`, { token: token() });
+    const seen = (mine.body as Page<ChecklistTemplate>).data;
+    expect(seen.map((t) => [t.id, t.isActive])).toEqual([[template.id, false]]);
+  });
+
+  it('is off a Super Admin’s catalogue too, and back once shown', async () => {
+    const before = (await world.request('GET', `${base}/sync/catalogue`, { token: token() }))
+      .body as SyncCatalogue;
+    expect(before.checklistTemplates.map((t) => t.id)).toContain(template.id);
+
+    await hide(false);
+    const hidden = (await world.request('GET', `${base}/sync/catalogue`, { token: token() }))
+      .body as SyncCatalogue;
+    expect(hidden.catalogueVersion).not.toBe(before.catalogueVersion);
+    expect(hidden.checklistTemplates.map((t) => t.id)).not.toContain(template.id);
+    expect(hidden.checklistVersions.map((v) => v.id)).not.toContain(version.id);
+
+    await hide(true);
+    const shown = (await world.request('GET', `${base}/sync/catalogue`, { token: token() }))
+      .body as SyncCatalogue;
+    expect(shown.checklistTemplates.map((t) => t.id)).toContain(template.id);
+    expect(shown.checklistVersions.map((v) => v.id)).toContain(version.id);
+  });
+
+  it('comes back for everyone when shown again', async () => {
+    await hide(false);
+    expect((await hide(true)).status).toBe(200);
+    const templates = await world.request('GET', `${base}/checklist-templates`, {
+      token: world.actors.CONSULTANT.accessToken,
+    });
+    expect((templates.body as Page<ChecklistTemplate>).data).toHaveLength(1);
+  });
+
+  it('is a Super Admin’s alone to hide', async () => {
+    const response = await world.request('PATCH', `${base}/checklist-templates/${template.id}`, {
+      token: world.actors.COORDINATOR.accessToken,
+      body: { isActive: false },
+    });
+    expect(response.status).toBe(403);
   });
 });

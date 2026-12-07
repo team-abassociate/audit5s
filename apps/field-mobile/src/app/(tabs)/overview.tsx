@@ -11,7 +11,7 @@ import type {
   UnitOverview,
   User,
 } from '@audit5s/contracts';
-import { bandFor, zoneDisplayLabel } from '@audit5s/domain';
+import { bandFor, groupAuditsByUnit, zoneDisplayLabel } from '@audit5s/domain';
 import {
   ActionSheet,
   Card,
@@ -33,7 +33,9 @@ import {
 import { api } from '../../lib/api';
 import { formatDate, formatPct } from '../../lib/format';
 import { isRunning } from '../../lib/labels';
-import { AuditCard, ResumeSlip } from '../../components/audit-card';
+import { AuditCard, DeviceKey, ResumeSlip } from '../../components/audit-card';
+import { AuditGroupList } from '../../components/audit-groups';
+import { AuditsElsewhere } from '../../components/audits-elsewhere';
 import { CallCrossAuditSheet } from '../../components/cross-audit-round';
 import { FieldOverview } from '../../components/field-overview';
 import { managesOnPhone, useSession } from '../../lib/session';
@@ -117,6 +119,7 @@ function ManagementOverview() {
   const oneUnit = scope !== null && !scope.organizationWide && scope.unitIds.length === 1;
   // The Active board's audits — somebody is actually running them — for the list and the count.
   const running = (active.data?.data ?? []).filter((audit) => isRunning(audit.status));
+  const listed = running.slice(0, 5).map((audit) => audit.id);
 
   const addActions: Array<{ label: string; detail?: string; onPress: () => void }> = [];
   const coordinator = scope?.role === 'COORDINATOR';
@@ -184,7 +187,9 @@ function ManagementOverview() {
           }
         />
 
-        <ResumeSlip />
+        {/* Only for what "Auditing now" below does not show: its cards carry the rest. */}
+        <AuditsElsewhere listed={listed} />
+        <ResumeSlip listed={listed} />
 
         {/* The one slip: only when a human must act. */}
         {oldest ? (
@@ -264,9 +269,14 @@ function ManagementOverview() {
             title={oneUnit && ownUnitName ? `Auditing now · ${ownUnitName}` : 'Auditing now'}
             description={active.data && running.length === 0 ? 'Nobody is auditing right now.' : null}
           />
-          {running.slice(0, 5).map((audit) => (
-            <AuditCard key={audit.id} audit={audit} oneUnit={oneUnit} />
-          ))}
+          <DeviceKey auditIds={listed} />
+          <AuditGroupList
+            groups={groupAuditsByUnit(running.slice(0, 5), (audit) => audit)}
+            showUnit={!oneUnit}
+            noun={['audit', 'audits']}
+            keyOf={(audit) => audit.id}
+            renderItem={(audit) => <AuditCard audit={audit} />}
+          />
           {running.length > 5 ? (
             <Card accessibilityRole="button" onPress={() => router.push('/audits')}>
               <Data>{`${running.length - 5} more on the Audits tab ›`}</Data>

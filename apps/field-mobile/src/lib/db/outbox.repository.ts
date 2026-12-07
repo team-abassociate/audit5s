@@ -263,6 +263,46 @@ export async function requeueHeldZoneCompletions(database: LocalDatabase): Promi
   return held.length;
 }
 
+/**
+ * Whether the server held this Zone for review rather than creating it (a Zone lock).
+ * Its photos then have nowhere to go: their upload is answered "No such audit Zone".
+ */
+export async function isZoneHeld(database: LocalDatabase, auditZoneId: string): Promise<boolean> {
+  const [row] = await database
+    .select({ id: outbox.id })
+    .from(outbox)
+    .where(
+      and(
+        eq(outbox.entityType, 'audit_zone'),
+        eq(outbox.entityId, auditZoneId),
+        eq(outbox.operation, 'upsert'),
+        eq(outbox.state, 'SYNCED'),
+        sql`${outbox.lastError} LIKE 'Held for review:%'`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+/**
+ * Why this phone stopped sending a parent, when it did: its creating `upsert` was settled
+ * here as held, cancelled or set aside, and nothing about it is waiting to go. Null when the
+ * parent may still arrive (it is queued, or the phone holds no record of it).
+ *
+ * A child whose parent will never reach the server is told "send the parent first" for ever
+ * (RETRY_AFTER_PARENT): on staging (2026-12-03) one phone resent 31 answers of a cancelled
+ * audit's Zone and 2 of its photos' details at every sync, "Saved on this device: 33 items".
+ */
+export async function parentHeldHere(database: LocalDatabase, entityType: string, entityId: string): Promise<string | null> {
+  const rows = await database
+    .select({ state: outbox.state, lastError: outbox.lastError })
+    .from(outbox)
+    .where(and(eq(outbox.entityType, entityType), eq(outbox.entityId, entityId), eq(outbox.operation, 'upsert')));
+  if (rows.length === 0) return null;
+  if (rows.some((row) => (UNSETTLED_STATES as readonly string[]).includes(row.state))) return null;
+  return rows.find((row) => row.state === 'SYNCED' && row.lastError)?.lastError ?? null;
+}
+
 export function evidenceById(database: LocalDatabase, evidenceId: string) {
   return database.select().from(localEvidence).where(eq(localEvidence.id, evidenceId)).limit(1);
 }

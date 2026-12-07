@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ChecklistQuestion,
   ChecklistTemplate,
@@ -19,6 +19,7 @@ import {
   Field,
   Input,
   RowActions,
+  Segmented,
   Select,
   Spinner,
   Table,
@@ -50,6 +51,8 @@ import {
  */
 export function ChecklistsPage() {
   const { can } = useSession();
+  // R-89: only a Super Admin is ever sent a hidden department, so only they get the column.
+  const mayHide = can('checklist_template', 'update');
   const [importing, setImporting] = useState(false);
   /** The checklist being edited, or `'new'` for the editor's start step. */
   const [editing, setEditing] = useState<ChecklistTemplate | 'new' | null>(null);
@@ -91,7 +94,7 @@ export function ChecklistsPage() {
       <Card>
         <CardHeader
           title="Checklists"
-          description="One template per department, five sections of ten questions each."
+          description="One template per department: 1S to 5S, then Safety, with any number of questions in each."
           action={
             can('checklist_import', 'upload') ? (
               <div className="flex flex-wrap gap-2">
@@ -154,6 +157,7 @@ export function ChecklistsPage() {
                 <Th>Published version</Th>
                 <Th>Status</Th>
                 <Th>Questions</Th>
+                {mayHide && <Th>Shown</Th>}
               </tr>
             </thead>
             <tbody>
@@ -191,11 +195,16 @@ export function ChecklistsPage() {
                           <StatusChip shape="open">No published version</StatusChip>
                         )}
                       </Td>
-                      <Td>50</Td>
+                      <Td>{template.publishedTotalQuestions ?? '—'}</Td>
+                      {mayHide && (
+                        <Td>
+                          <DepartmentVisibility template={template} />
+                        </Td>
+                      )}
                     </tr>
                     {open && (
                       <tr className="gb-row-expand">
-                        <td colSpan={6}>
+                        <td colSpan={mayHide ? 7 : 6}>
                           <TemplateDetail
                             template={template}
                             onEdit={
@@ -218,6 +227,42 @@ export function ChecklistsPage() {
   );
 }
 
+/**
+ * Show or hide a department (R-89). The server enforces it: a hidden department is never
+ * sent to anyone but a Super Admin, so it leaves every other person's Checklists page,
+ * checklist pickers and phone at their next load or sync. Nothing is deleted, and the
+ * server refuses to hide one an unfinished audit is still using.
+ */
+function DepartmentVisibility({ template }: { template: ChecklistTemplate }) {
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    mutationFn: (isActive: boolean) =>
+      api.patch<ChecklistTemplate>(`/checklist-templates/${template.id}`, { isActive }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['checklist-templates'] });
+      await queryClient.invalidateQueries({ queryKey: ['sync-catalogue'] });
+    },
+  });
+
+  return (
+    <>
+      <Segmented
+        label={`Show ${template.name}`}
+        value={template.isActive ? 'shown' : 'hidden'}
+        options={[
+          { value: 'shown', label: 'Shown' },
+          { value: 'hidden', label: 'Hidden' },
+        ]}
+        onChange={(value) => {
+          if (change.isPending || (value === 'shown') === template.isActive) return;
+          change.mutate(value === 'shown');
+        }}
+      />
+      {change.error ? <ErrorNotice error={change.error} /> : null}
+    </>
+  );
+}
+
 function TemplateDetail({
   template,
   onEdit,
@@ -227,13 +272,20 @@ function TemplateDetail({
 }) {
   const { can } = useSession();
   const queryClient = useQueryClient();
+  // Which version's questions are shown below; the published one until another is picked.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const shownVersionId = viewing ?? template.publishedVersionId;
 
-  const versions = useQuery({
+  const versions = useInfiniteQuery({
     queryKey: ['checklist-versions', template.id],
-    queryFn: () =>
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
       isWorstCase()
         ? Promise.resolve(worstVersions())
-        : api.get<Page<ChecklistVersion>>(`/checklist-versions?templateId=${template.id}&limit=50`),
+        : api.get<Page<ChecklistVersion>>(
+            `/checklist-versions?templateId=${template.id}&limit=50${pageParam ? `&cursor=${pageParam}` : ''}`,
+          ),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 
   const publish = useMutation({
@@ -273,38 +325,54 @@ function TemplateDetail({
                 <Th>Version</Th>
                 <Th>Status</Th>
                 <Th>Published</Th>
+                <Th>Questions</Th>
                 <Th>Actions</Th>
               </tr>
             </thead>
             <tbody>
-              {versions.data.data.map((version) => (
+              {versions.data.pages.flatMap((page) => page.data).map((version) => (
                 <tr key={version.id}>
-                  <Td>v{version.versionNumber}</Td>
+                  <Td>
+                    v{version.versionNumber}
+                    {version.id === shownVersionId && (
+                      <span className="ml-2 text-xs text-muted">shown below</span>
+                    )}
+                  </Td>
                   <Td>
                     <StatusChip kind="checklist" status={version.status} />
                   </Td>
                   <Td>
                     {formatDate(version.publishedAt)}
                   </Td>
+                  <Td>{version.totalQuestions}</Td>
                   <Td>
                     <RowActions
                       subject={`${template.name} v${version.versionNumber}`}
                       primary={
-                        can('checklist_version', 'publish') && version.status === 'DRAFT' ? (
+                        // An earlier version can be published again: that is how a department
+                        // switches back. Audits already started keep the version they began on.
+                        can('checklist_version', 'publish') && version.status !== 'PUBLISHED' ? (
                           <Button
+                            variant={version.status === 'DRAFT' ? 'primary' : 'secondary'}
                             disabled={publish.isPending}
-                            onClick={() => publish.mutate(version.id)}
+                            onClick={() => {
+                              publish.mutate(version.id);
+                              setViewing(null);
+                            }}
                           >
-                            Publish
+                            {version.status === 'DRAFT' ? 'Publish' : 'Use this version'}
                           </Button>
                         ) : null
                       }
-                      items={
-                        can('checklist_version', 'deactivate') && version.status === 'PUBLISHED'
+                      items={[
+                        ...(version.id !== shownVersionId
+                          ? [{ label: 'Show questions', onSelect: () => setViewing(version.id) }]
+                          : []),
+                        ...(can('checklist_version', 'deactivate') && version.status === 'PUBLISHED'
                           ? [
                               {
                                 label: 'Deactivate',
-                                danger: true,
+                                danger: true as const,
                                 confirm: {
                                   title: `Deactivate ${template.name} v${version.versionNumber}?`,
                                   body: 'New audits can no longer use this checklist until another version is published. Audits already started keep it.',
@@ -314,8 +382,8 @@ function TemplateDetail({
                                 },
                               },
                             ]
-                          : []
-                      }
+                          : []),
+                      ]}
                     />
                   </Td>
                 </tr>
@@ -323,12 +391,15 @@ function TemplateDetail({
             </tbody>
           </Table>
         )}
+        {versions.hasNextPage && (
+          <Button variant="secondary" disabled={versions.isFetchingNextPage} onClick={() => versions.fetchNextPage()}>
+            {versions.isFetchingNextPage ? 'Loading…' : 'Show older versions'}
+          </Button>
+        )}
         {publish.error && <ErrorNotice error={publish.error} />}
       </div>
 
-      {template.publishedVersionId && (
-        <QuestionList versionId={template.publishedVersionId} />
-      )}
+      {shownVersionId && <QuestionList versionId={shownVersionId} />}
     </div>
   );
 }
@@ -354,7 +425,9 @@ function QuestionList({ versionId }: { versionId: string }) {
           here.
         </p>
       </div>
-      {S_SECTION_ORDER.map((section) => (
+      {S_SECTION_ORDER.filter((section) =>
+        detail.data!.questions.some((question) => question.section === section),
+      ).map((section) => (
         <div key={section}>
           <p className="text-xs font-semibold tracking-wide text-muted uppercase">
             {SECTION_LABEL[section]}

@@ -1,9 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, SectionList, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, useRouter } from 'expo-router';
 import type { Audit, AuditAssignment, Page, Unit } from '@audit5s/contracts';
-import { AuditCard, ResumeSlip } from '../../components/audit-card';
+import { groupAuditsByUnit, zoneTags } from '@audit5s/domain';
+import { AuditCard, DeviceKey, ResumeSlip } from '../../components/audit-card';
+import { InUnit, UnitSectionHead, ZoneTags, unitSections } from '../../components/audit-groups';
 import { CallCrossAuditSheet, CrossAuditRoundCard, roundsOnBoard, useCrossAuditRounds } from '../../components/cross-audit-round';
 import {
   ActionSheet,
@@ -22,12 +24,9 @@ import {
   ZoneFilterButton,
   ZoneFilterChips,
   ZoneFilterSheet,
-  ZoneGroupHead,
   countByZone,
-  groupByZone,
   useUnitZones,
   useZoneFilter,
-  type ZoneOption,
 } from '../../components/zone-filter';
 import { api } from '../../lib/api';
 import { formatDate } from '../../lib/format';
@@ -61,21 +60,19 @@ const HEAD: Record<Board, { title: (n: number) => string; description: string; e
   },
 };
 
-/** The latest thing that happened to an audit — the order inside a Zone's group. */
-function auditTime(audit: Audit): number {
-  return Date.parse(audit.completedAt ?? audit.startedAt ?? audit.createdAt);
-}
-
 /**
  * Every audit in reach — the organization's for a Super Admin, the own Unit's for a Coordinator
  * (R-24): what is running, what is finished (with its reports and the correction path), and
  * what is assigned but not started. An audit this phone is running itself sits on top as the
  * one slip.
  *
+ * Every board is grouped by Unit (owner, 2026-11-27): a heading per Unit, each audit once
+ * beneath it, wearing its Zones as tags; an assignment wears the Zones it suggests, where this
+ * phone knows them. A Coordinator holds one Unit, so their boards have no Unit heading. See
+ * `audit-groups.tsx`.
+ *
  * A Coordinator may filter every board by Zone (R-43), exactly as on Actions: the header's
- * Zone button, a chip per chosen Zone, and the boards grouped under each, newest first. An
- * audit covering two chosen Zones is under both; an assignment is placed by the Zones it
- * suggests. See `zone-filter.tsx`.
+ * Zone button and a chip per chosen Zone. See `zone-filter.tsx`.
  */
 export default function AuditsScreen() {
   const styles = useStyles();
@@ -160,50 +157,53 @@ export default function AuditsScreen() {
   const count = board === 'ASSIGNED' ? shownWaiting.length : shownAudits.length;
   const zoneCounts = board === 'ASSIGNED' ? countByZone(waiting, assignmentZones) : countByZone(audits, auditZones);
 
-  // Grouped by Zone while filtered; one headless section otherwise. An empty section still
-  // counts as content and would hide the empty state, so none is passed.
-  const auditSections: Array<{ zone: ZoneOption | null; data: Audit[] }> = zoneFilter.active
-    ? groupByZone(shownAudits, zones, zoneFilter.selected, auditZones, auditTime)
-    : shownAudits.length > 0
-      ? [{ zone: null, data: shownAudits }]
-      : [];
-  const assignmentSections: Array<{ zone: ZoneOption | null; data: AuditAssignment[] }> = zoneFilter.active
-    ? groupByZone(shownWaiting, zones, zoneFilter.selected, assignmentZones, (assignment) => Date.parse(assignment.createdAt))
-    : shownWaiting.length > 0
-      ? [{ zone: null, data: shownWaiting }]
-      : [];
-  const sectionHead = ({ section }: { section: { zone: ZoneOption | null; data: readonly unknown[] } }) =>
-    section.zone ? <ZoneGroupHead zone={section.zone} count={section.data.length} noun={['audit', 'audits']} /> : null;
+  // Grouped by Unit, in the board's own order. An empty section still counts as content and
+  // would hide the empty state, so there is none: no audits, no sections.
+  const zoneNames = useMemo(() => new Map(zones.map((zone) => [zone.id, zone.name])), [zones]);
+  const zoneById = useMemo(() => new Map(zones.map((zone) => [zone.id, zone])), [zones]);
+  const auditSections = unitSections(groupAuditsByUnit(shownAudits, (audit) => audit));
+  const assignmentSections = unitSections(groupAuditsByUnit(shownWaiting, (assignment) => assignment));
+  const noun = board === 'ASSIGNED' ? (['assignment', 'assignments'] as const) : (['audit', 'audits'] as const);
 
   const renderAudit = useCallback(
-    ({ item }: { item: Audit }) => <AuditCard audit={item} oneUnit={oneUnit} />,
-    [oneUnit],
+    ({ item }: { item: Audit }) => (
+      <InUnit nested={!oneUnit}>
+        <AuditCard audit={item} zoneNames={zoneNames} />
+      </InUnit>
+    ),
+    [oneUnit, zoneNames],
   );
 
   const renderAssignment = useCallback(
     ({ item }: { item: AuditAssignment }) => (
-      <Card>
-        <View style={styles.row}>
-          <View style={styles.text}>
-            <Text style={styles.title}>{oneUnit ? item.auditorName : item.unitName}</Text>
-            <Muted>
-              {oneUnit ? AUDIT_TYPE_LABELS[item.auditType] : `${AUDIT_TYPE_LABELS[item.auditType]} for ${item.auditorName}`}
-            </Muted>
-            <Data>{item.dueAt ? `Due ${formatDate(item.dueAt)}` : 'No due date'}</Data>
+      <InUnit nested={!oneUnit}>
+        <Card>
+          {/* Only the Coordinator's own Unit's Zones are known here; elsewhere none is shown. */}
+          <ZoneTags
+            tags={zoneTags(item.suggestedZoneIds.flatMap((id) => (zoneById.has(id) ? [zoneById.get(id)!] : [])))}
+          />
+          <View style={styles.row}>
+            <View style={styles.text}>
+              <Text style={styles.title}>{item.auditorName}</Text>
+              <Muted>
+                {AUDIT_TYPE_LABELS[item.auditType]}
+              </Muted>
+              <Data>{item.dueAt ? `Due ${formatDate(item.dueAt)}` : 'No due date'}</Data>
+            </View>
+            <View style={styles.side}>
+              <Chip>{humanize(item.status)}</Chip>
+            </View>
           </View>
-          <View style={styles.side}>
-            <Chip>{humanize(item.status)}</Chip>
-          </View>
-        </View>
-        {item.instructions ? <Muted>{item.instructions}</Muted> : null}
-      </Card>
+          {item.instructions ? <Muted>{item.instructions}</Muted> : null}
+        </Card>
+      </InUnit>
     ),
-    [styles, oneUnit],
+    [styles, oneUnit, zoneById],
   );
 
   const header = (
     <>
-      <ResumeSlip />
+      <ResumeSlip listed={board === 'ACTIVE' ? shownAudits.map((audit) => audit.id) : []} />
       <Segmented options={BOARDS} value={board} onChange={setBoard} />
       <ZoneFilterChips zones={zones} selected={zoneFilter.selected} onChange={zoneFilter.setSelected} />
       {roundCards.map((round) => (
@@ -219,10 +219,11 @@ export default function AuditsScreen() {
             // R-39: a Coordinator opens a finished audit for its scores; reports are not theirs.
             (board === 'DONE' && !can('report', 'read_snapshot')
               ? 'Open one for its scores and findings.'
-              : HEAD[board].description) + (zoneFilter.active ? ' Grouped by zone, newest first.' : '')
+              : HEAD[board].description) + (oneUnit ? '' : ' Grouped by unit.')
           }
         />
       ) : null}
+      {board === 'ACTIVE' ? <DeviceKey auditIds={shownAudits.map((audit) => audit.id)} /> : null}
     </>
   );
   const empty = current.isLoading ? (
@@ -261,13 +262,13 @@ export default function AuditsScreen() {
       />
       {/* One list for every board, not one per board: a remount would rebuild the header and
           the board switch's pill could not glide (plans/007). */}
-      <SectionList<Audit | AuditAssignment, { zone: ZoneOption | null }>
+      <SectionList<Audit | AuditAssignment, (typeof auditSections)[number] | (typeof assignmentSections)[number]>
         sections={board === 'ASSIGNED' ? assignmentSections : auditSections}
         keyExtractor={(row) => row.id}
         renderItem={({ item }) =>
           board === 'ASSIGNED' ? renderAssignment({ item: item as AuditAssignment }) : renderAudit({ item: item as Audit })
         }
-        renderSectionHeader={sectionHead}
+        renderSectionHeader={({ section }) => <UnitSectionHead section={section} showUnit={!oneUnit} noun={noun} />}
         stickySectionHeadersEnabled={false}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}

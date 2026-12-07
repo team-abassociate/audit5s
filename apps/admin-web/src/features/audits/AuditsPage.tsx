@@ -15,7 +15,8 @@ import type {
   User,
   Zone,
 } from '@audit5s/contracts';
-import { formatDate, formatDateTime, zoneDisplayLabel, zonesLine, formatScore } from '@audit5s/domain';
+import { auditZoneTags, formatDate, formatDateTime, zoneDisplayLabel, zonesLine, formatScore } from '@audit5s/domain';
+import { AuditGroupRows, ZoneTags } from '@/components/AuditGroupRows';
 import { bandTextClass } from '@/lib/bands';
 import { cn } from '@/lib/cn';
 import { ledgerMotion } from '@/lib/motion';
@@ -31,6 +32,7 @@ import {
   ErrorNotice,
   Field,
   Input,
+  DateInput,
   Select,
   SidePanel,
   Skeleton,
@@ -332,7 +334,7 @@ export function AuditsPage() {
             <Table variant="register" label="Audits">
               <thead>
                 <tr>
-                  <Th width="30%">Unit</Th>
+                  <Th width="30%">Audit</Th>
                   <Th width="20%" className={HIDE_AUDITOR}>
                     Auditor
                   </Th>
@@ -344,51 +346,52 @@ export function AuditsPage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((audit) => {
-                  const selected = panel.id === audit.id;
-                  const size = teamSize(audit.assignmentGroupId);
-                  return (
-                    <tr
-                      key={audit.id}
-                      ref={selected ? scrollIntoViewOnce : undefined}
-                      onClick={rowToggleProps(() => panel.open(audit.id)).onClick}
-                      className={cn('cursor-pointer', selected && 'gb-row--open')}
-                    >
-                      <Td>
-                        <button
-                          type="button"
-                          className="gb-rowtoggle"
-                          aria-current={selected ? 'true' : undefined}
-                          onClick={() => panel.open(audit.id)}
-                        >
-                          {audit.unitName}
-                        </button>
-                        {audit.zoneCodes?.length ? (
-                          <span className="block text-sm font-medium">{zonesLine(audit.zoneCodes)}</span>
-                        ) : null}
-                        <span className="block text-xs text-muted">
-                          {AUDIT_TYPE_LABEL[audit.auditType]}
-                          <span className={SHOW_AUDITOR}> · {audit.auditorName}</span>
-                        </span>
-                      </Td>
-                      <Td className={HIDE_AUDITOR}>
-                        {audit.auditorName}
-                        {size > 1 && <span className="block text-xs text-muted">team of {size}</span>}
-                      </Td>
-                      <Td>
-                        <StatusChip kind="audit" status={audit.status} />
-                      </Td>
-                      <Td>
-                        <ScoreCell audit={audit} />
-                      </Td>
-                      {/* The mono face on a span, not the cell: a `td.gb-data` never wraps, and a
-                          narrow column must break the date at its spaces, never truncate it. */}
-                      <Td className={cn('text-ink-2', HIDE_UPDATED)}>
-                        <span className="gb-data">{formatDateTime(audit.updatedAt)}</span>
-                      </Td>
-                    </tr>
-                  );
-                })}
+                {/* Grouped by Unit (owner, 2026-11-27), newest first, Zones as tags. */}
+                <AuditGroupRows
+                  audits={shown}
+                  columns={5}
+                  renderRow={(audit) => {
+                    const selected = panel.id === audit.id;
+                    const size = teamSize(audit.assignmentGroupId);
+                    return (
+                      <tr
+                        key={audit.id}
+                        ref={selected ? scrollIntoViewOnce : undefined}
+                        onClick={rowToggleProps(() => panel.open(audit.id)).onClick}
+                        className={cn('gb-row--nested cursor-pointer', selected && 'gb-row--open')}
+                      >
+                        <Td>
+                          {/* Its Unit is the heading above; its Zones are these tags. */}
+                          <ZoneTags tags={auditZoneTags(audit)} />
+                          <button
+                            type="button"
+                            className="gb-rowtoggle"
+                            aria-current={selected ? 'true' : undefined}
+                            onClick={() => panel.open(audit.id)}
+                          >
+                            {AUDIT_TYPE_LABEL[audit.auditType]}
+                          </button>
+                          <span className={cn('block text-xs text-muted', SHOW_AUDITOR)}>{audit.auditorName}</span>
+                        </Td>
+                        <Td className={HIDE_AUDITOR}>
+                          {audit.auditorName}
+                          {size > 1 && <span className="block text-xs text-muted">team of {size}</span>}
+                        </Td>
+                        <Td>
+                          <StatusChip kind="audit" status={audit.status} />
+                        </Td>
+                        <Td>
+                          <ScoreCell audit={audit} />
+                        </Td>
+                        {/* The mono face on a span, not the cell: a `td.gb-data` never wraps, and a
+                            narrow column must break the date at its spaces, never truncate it. */}
+                        <Td className={cn('text-ink-2', HIDE_UPDATED)}>
+                          <span className="gb-data">{formatDateTime(audit.updatedAt)}</span>
+                        </Td>
+                      </tr>
+                    );
+                  }}
+                />
               </tbody>
             </Table>
           )}
@@ -917,7 +920,7 @@ function NewAuditDialog({ open, onClose }: { open: boolean; onClose: () => void 
           </div>
 
           <Field label="Due" hint="Optional">
-            <Input type="date" value={draft.dueAt} onChange={(event) => set({ dueAt: event.target.value })} />
+            <DateInput value={draft.dueAt} onChange={(event) => set({ dueAt: event.target.value })} />
           </Field>
 
           <div className="sm:col-span-2">

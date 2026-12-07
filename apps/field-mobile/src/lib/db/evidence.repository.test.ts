@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { outbox } from './schema';
+import type { SyncBatchRequest } from '@audit5s/contracts';
+import { runSync } from '../sync/engine';
+import type { SyncTransport } from '../sync/transport';
 import {
   addLocalZone,
   createLocalAudit,
@@ -18,6 +23,7 @@ import {
   markEvidenceIntentIssued,
   markEvidenceSynced,
   pendingPhotoCount,
+  pickLocalSummaryPhoto,
   queueEvidenceCommit,
   reclassifyLocalEvidence,
   responseIdFor,
@@ -480,6 +486,73 @@ describe('§5.6 — one flagged photo of each classification per Zone', () => {
     });
   });
 
+  it('R-91: a summary photo of its own is classified by its slot, outside the photo cap', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    const own = await captureLocalEvidence(database, {
+      auditId,
+      auditZoneId,
+      kind: 'SUMMARY_PHOTO',
+      classification: 'NONCONFORMITY',
+      ...PHOTO,
+    });
+
+    const [row] = await getLocalEvidence(database, own);
+    expect(row!.classification).toBe('NONCONFORMITY');
+    expect(row!.questionResponseId).toBeNull();
+    const upsert = (await listOutbox(database)).find(
+      (item) => item.entityId === own && item.operation === 'upsert',
+    );
+    expect(JSON.parse(upsert!.payload)).toMatchObject({ kind: 'SUMMARY_PHOTO', classification: 'NONCONFORMITY' });
+  });
+
+  it('R-91: picking a photo replaces the slot, deleting a replaced photo of its own', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    const own = await captureLocalEvidence(database, {
+      auditId,
+      auditZoneId,
+      kind: 'SUMMARY_PHOTO',
+      classification: 'GOOD',
+      ...PHOTO,
+    });
+    const walkBy = await captureLocalEvidence(database, {
+      auditId,
+      auditZoneId,
+      kind: 'WALK_BY_PHOTO',
+      classification: 'GOOD',
+      ...PHOTO,
+      checksumSha256: '9'.repeat(64),
+      localFileUri: 'file:///data/audit5s/photo-9.jpg',
+    });
+    const another = await captureLocalEvidence(database, {
+      auditId,
+      auditZoneId,
+      kind: 'WALK_BY_PHOTO',
+      classification: 'GOOD',
+      ...PHOTO,
+      checksumSha256: '8'.repeat(64),
+      localFileUri: 'file:///data/audit5s/photo-8.jpg',
+    });
+
+    expect(await pickLocalSummaryPhoto(database, own)).toEqual({ ok: true });
+    expect(await pickLocalSummaryPhoto(database, walkBy)).toEqual({ ok: true });
+    // The photo of its own had no purpose but the slot, so it goes.
+    expect((await getLocalEvidence(database, own))[0]!.deletedAt).not.toBeNull();
+
+    expect(await pickLocalSummaryPhoto(database, another)).toEqual({ ok: true });
+    // A question or walk-by photo stays, only unflagged.
+    const [kept] = await getLocalEvidence(database, walkBy);
+    expect(kept!.deletedAt).toBeNull();
+    expect(kept!.isSummaryFlagged).toBe(0);
+    expect((await getLocalEvidence(database, another))[0]!.isSummaryFlagged).toBe(1);
+
+    // The slot is freed before it is taken, so the server never sees two flagged.
+    const patches = (await listOutbox(database)).filter((item) => item.operation === 'patch');
+    const freed = patches.find((item) => item.entityId === walkBy)!;
+    const taken = patches.find((item) => item.entityId === another)!;
+    expect(JSON.parse(freed.payload).isSummaryFlagged).toBe(false);
+    expect(freed.createdAt < taken.createdAt).toBe(true);
+  });
+
   it('frees the flag when the flagged photo is deleted', async () => {
     const { first, second } = await flaggable('NONCONFORMITY', 'f');
 
@@ -768,5 +841,262 @@ describe('R-72 — the auditee', () => {
     await editLocalZone(database, { auditZoneId, zoneDescription: 'Press line' });
     const edited = (await listOutbox(database)).find((item) => item.entityType === 'audit_zone');
     expect(JSON.parse(edited!.payload)).toMatchObject({ auditeeName: 'Ravi Kumar' });
+  });
+});
+
+describe('a photo of a Zone the server held (Zone lock, staging 2026-11-26)', () => {
+  it('is held with its Zone, not dead-lettered behind a "check the connection" popup', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+
+    const notFound = Object.assign(new Error('No such audit Zone on this audit'), { status: 404 });
+    const transport = {
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) => ({
+          outboxId: item.outboxId,
+          entityId: item.entityId,
+          status: item.entityType === 'audit_zone' ? ('CONFLICT' as const) : ('ACCEPTED' as const),
+          reason: 'VALIDATION_FAILED',
+        })),
+      }),
+      uploadIntent: async () => {
+        throw notFound;
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    const status = await readSyncStatus(database);
+    expect(status.deadLetteredPhotos).toBe(0);
+    expect(status.deadLettered).toBe(0);
+  });
+
+  it('still dead-letters a 404 for a Zone that was not held', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+
+    const transport = {
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) => ({
+          outboxId: item.outboxId,
+          entityId: item.entityId,
+          status: 'ACCEPTED' as const,
+        })),
+      }),
+      uploadIntent: async () => {
+        throw Object.assign(new Error('No such audit'), { status: 404 });
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
+  });
+});
+
+describe('a photo of a held Zone that dead-lettered before 0c7f996 (staging 2026-11-26)', () => {
+  it('is settled with its Zone on the next sync, so the popup stops coming back at sign-in', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+
+    const transport = {
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) => ({
+          outboxId: item.outboxId,
+          entityId: item.entityId,
+          status: item.entityType === 'audit_zone' ? ('CONFLICT' as const) : ('ACCEPTED' as const),
+          reason: 'VALIDATION_FAILED',
+        })),
+      }),
+      // The old bundle: the upload never ran, the photo was already dead.
+      uploadIntent: async () => {
+        throw new Error('not reached');
+      },
+    } as unknown as SyncTransport;
+
+    // The Zone is held; the photo is dead-lettered as the old bundle left it.
+    const media = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    for (const row of media) await markDeadLetter(database, row.id, { attempts: 1, lastError: 'No such audit Zone on this audit' });
+    await runSync(database, transport, { deviceId: 'device' });
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(0);
+  });
+
+  it('leaves a dead photo of a Zone that was not held for the auditor to see', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const media = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    for (const row of media) await markDeadLetter(database, row.id, { attempts: 1, lastError: 'boom' });
+    const transport = {
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) => ({ outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const })),
+      }),
+    } as unknown as SyncTransport;
+    await runSync(database, transport, { deviceId: 'device' });
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
+  });
+});
+
+describe('a photo of an audit that was cancelled (staging 2026-12-03)', () => {
+  const accepted = {
+    pushBatch: async (request: SyncBatchRequest) => ({
+      batchId: request.batchId,
+      serverTime: new Date().toISOString(),
+      replayed: false,
+      results: request.items.map((item) => ({ outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const })),
+    }),
+  };
+
+  it('is set aside, not dead-lettered behind a popup whose Retry is refused again', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const transport = {
+      ...accepted,
+      uploadIntent: async () => {
+        throw Object.assign(new Error('This audit was cancelled'), { status: 409 });
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    const status = await readSyncStatus(database);
+    expect(status.deadLetteredPhotos).toBe(0);
+    expect(status.deadLettered).toBe(0);
+    const [item] = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    expect(item?.lastError).toBe('Not uploaded: its audit was cancelled');
+  });
+
+  it('already stuck from an earlier sync, is cleared on the next one', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const media = await database.select().from(outbox).where(eq(outbox.entityType, 'evidence'));
+    for (const row of media) await markDeadLetter(database, row.id, { attempts: 1, lastError: 'This audit was cancelled' });
+
+    await runSync(database, accepted as unknown as SyncTransport, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(0);
+  });
+
+  it('still dead-letters any other refusal, so it stays in front of the auditor', async () => {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await captureLocalEvidence(database, { auditId, auditZoneId, kind: 'WALK_BY_PHOTO', ...PHOTO });
+    const transport = {
+      ...accepted,
+      uploadIntent: async () => {
+        throw Object.assign(new Error('Another device is conducting this audit.'), { status: 409 });
+      },
+    } as unknown as SyncTransport;
+
+    await runSync(database, transport, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLetteredPhotos).toBe(1);
+  });
+});
+
+describe('a 5S change its audit overtook, stuck before the server held such items (staging 2026-12-03)', () => {
+  const accepted = {
+    pushBatch: async (request: SyncBatchRequest) => ({
+      batchId: request.batchId,
+      serverTime: new Date().toISOString(),
+      replayed: false,
+      results: request.items.map((item) => ({ outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const })),
+    }),
+  } as unknown as SyncTransport;
+
+  async function stuckWith(lastError: string) {
+    await auditWithZone();
+    const rows = (await database.select().from(outbox)).filter((row) => row.entityType === 'audit' || row.entityType === 'audit_zone');
+    for (const row of rows) await markDeadLetter(database, row.id, { attempts: 8, lastError });
+    return rows.length;
+  }
+
+  it('is settled on the next sync, its reason kept, rather than "items need attention"', async () => {
+    expect(await stuckWith('This audit was cancelled')).toBeGreaterThan(0);
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(0);
+    const zone = (await database.select().from(outbox)).find((row) => row.entityType === 'audit_zone');
+    expect(zone?.lastError).toBe('Held for review: This audit was cancelled');
+  });
+
+  it('settles one that had moved on to another stage too', async () => {
+    await stuckWith('This had already moved on to another stage when it arrived, so the change no longer applied.');
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(0);
+  });
+
+  it('leaves any other refusal in front of the auditor', async () => {
+    const n = await stuckWith('The server does not accept this item in the form the device sent it.');
+
+    await runSync(database, accepted, { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).deadLettered).toBe(n);
+  });
+});
+
+describe('an item whose parent this phone will never send (staging 2026-12-03: "Saved on this device: 33 items")', () => {
+  /** The server's answer for an answer whose Zone it never got: send the Zone first. */
+  const waitForZone = (auditZoneId: string) =>
+    ({
+      pushBatch: async (request: SyncBatchRequest) => ({
+        batchId: request.batchId,
+        serverTime: new Date().toISOString(),
+        replayed: false,
+        results: request.items.map((item) =>
+          item.entityType === 'question_response'
+            ? { outboxId: item.outboxId, entityId: item.entityId, status: 'RETRY_AFTER_PARENT' as const, missingParent: `audit_zone:${auditZoneId}` }
+            : { outboxId: item.outboxId, entityId: item.entityId, status: 'ACCEPTED' as const },
+        ),
+      }),
+    }) as unknown as SyncTransport;
+
+  async function answerInZone() {
+    const { auditId, auditZoneId } = await auditWithZone();
+    await saveLocalResponse(database, {
+      auditZoneId,
+      auditId,
+      checklistQuestionId: 'q-01',
+      section: 'S1_SORT',
+      globalOrder: 1,
+      value: 'SCORE_2',
+    });
+    const zone = (await database.select().from(outbox)).find((row) => row.entityType === 'audit_zone')!;
+    return { auditZoneId, zone };
+  }
+
+  it('is held with its Zone when the Zone was held, not sent again at every sync', async () => {
+    const { auditZoneId, zone } = await answerInZone();
+    await markSettled(database, zone.id, 'Held for review: This audit was cancelled');
+
+    await runSync(database, waitForZone(auditZoneId), { deviceId: 'device' });
+
+    expect((await readSyncStatus(database)).pendingItems).toBe(0);
+    const answer = (await database.select().from(outbox)).find((row) => row.entityType === 'question_response');
+    expect(answer?.state).toBe('SYNCED');
+    expect(answer?.lastError).toBe('Held for review with its Zone: This audit was cancelled');
+  });
+
+  it('still waits while the Zone may yet arrive', async () => {
+    const { auditZoneId, zone } = await answerInZone();
+    await markDeadLetter(database, zone.id, { attempts: 1, lastError: 'Server unavailable' });
+
+    await runSync(database, waitForZone(auditZoneId), { deviceId: 'device' });
+
+    const answer = (await database.select().from(outbox)).find((row) => row.entityType === 'question_response');
+    expect(answer?.state).toBe('PENDING');
   });
 });

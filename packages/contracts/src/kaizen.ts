@@ -28,6 +28,12 @@ export const KAIZEN_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT_BACK', '
 export const kaizenStatusSchema = z.enum(KAIZEN_STATUSES);
 export type KaizenStatus = z.infer<typeof kaizenStatusSchema>;
 
+/**
+ * R-94: how many times the author may take a SUBMITTED or APPROVED Kaizen back to edit it
+ * (`POST /kaizens/{id}/reopen`), in all. Migration 0071's CHECK holds the same cap.
+ */
+export const KAIZEN_MAX_REOPENS = 2;
+
 /** The Coordinator's three answers to a SUBMITTED Kaizen. Each is also the status it moves to. */
 export const KAIZEN_REVIEW_DECISIONS = ['APPROVED', 'SENT_BACK', 'REJECTED'] as const;
 export const kaizenReviewDecisionSchema = z.enum(KAIZEN_REVIEW_DECISIONS);
@@ -74,10 +80,12 @@ export const kaizenSustainDaySchema = z.union([z.literal(30), z.literal(60), z.l
 
 /**
  * What must be filled before a Kaizen can be submitted — the prototype's required steps.
- * The database refuses a non-DRAFT row missing any of them (0044), and the form marks
- * the same steps REQUIRED, so the two cannot disagree.
+ * The database refuses a non-DRAFT row missing any of them (0044, 0067), and the form marks
+ * the same steps REQUIRED, so the two cannot disagree. `zoneOrDepartment` is not one box but
+ * a rule (R-88): a Zone, a typed department, or both.
  */
 export const KAIZEN_REQUIRED_FIELDS = [
+  'zoneOrDepartment',
   'machine',
   'lineArea',
   'implementedOn',
@@ -103,6 +111,32 @@ export const rupeesSchema = z.number().nonnegative().max(999_999_999_999.99);
 
 const shortText = z.string().trim().max(200);
 const longText = z.string().trim().max(4000);
+
+/** The savings calculator's saving types (`packages/domain` kaizen-savings), in its order. */
+export const KAIZEN_SAVING_TYPES = [
+  'manpower', 'jobtime', 'headcount', 'motion', 'waiting', 'process', 'overproc', 'overprod', 'inventory',
+  'rejection', 'otd', 'material', 'unitcost', 'electricity', 'environment', 'space', 'safety', 'other',
+] as const;
+export const kaizenSavingTypeSchema = z.enum(KAIZEN_SAVING_TYPES);
+export type KaizenSavingType = z.infer<typeof kaizenSavingTypeSchema>;
+
+/** One calculator line: a saving type and the inputs as the operator typed them. */
+export const kaizenSavingLineSchema = z.object({
+  type: kaizenSavingTypeSchema,
+  values: z.record(z.string().max(40), z.union([z.string().max(300), z.number()])),
+});
+export type KaizenSavingLine = z.infer<typeof kaizenSavingLineSchema>;
+
+/**
+ * How the annual saving was worked out (owner, 2026-11-15): the calculator's lines, so the
+ * leader can reopen them, and its working as printed, so a reviewer sees the steps. The
+ * working is kept as written: a later change to a reference figure never rewrites it.
+ */
+export const kaizenSavingCalcSchema = z.object({
+  lines: z.array(kaizenSavingLineSchema).min(1).max(20),
+  working: z.string().max(16000),
+});
+export type KaizenSavingCalc = z.infer<typeof kaizenSavingCalcSchema>;
 
 export const kaizenPhotoSchema = z.object({
   id: uuidSchema,
@@ -166,15 +200,18 @@ export type KaizenNextSustainCheck = z.infer<typeof kaizenNextSustainCheckSchema
 
 export const kaizenSchema = z.object({
   id: uuidSchema,
-  /** `KZ-Z07-001`: the Zone's code and the Unit's running count. Server-assigned. */
+  /** `KZ-Z07-001`: the Zone's code and the Unit's running count; `KZ-001` with no Zone. Server-assigned. */
   kaizenNo: z.string(),
   unitId: uuidSchema,
   unitName: z.string(),
-  zoneId: uuidSchema,
-  zoneCode: z.string(),
-  zoneName: z.string(),
-  /** The Zone's `department_hint`, trimmed. Null ⇒ "No department". */
+  /** A Kaizen has a Zone, a typed `department`, or both (R-88). */
+  zoneId: uuidSchema.nullable(),
+  zoneCode: z.string().nullable(),
+  zoneName: z.string().nullable(),
+  /** What the author typed; a sheet field, written back as it reads. */
   department: z.string().nullable(),
+  /** What to print: `department`, else the Zone's `department_hint`. Null ⇒ "No department". */
+  departmentLabel: z.string().nullable(),
   authorUserId: uuidSchema,
   /** Snapshotted at creation, so a Consultant or Coordinator never joins `user` for it. */
   authorName: z.string(),
@@ -187,6 +224,8 @@ export const kaizenSchema = z.object({
   teamMembers: z.string().nullable(),
   theme: z.string().nullable(),
   target: z.string().nullable(),
+  /** `YYYY-MM-DD`: the day the target is to be met. Optional, as the target is (0069). */
+  targetDate: isoDateSchema.nullable(),
   problem5w1h: z.string().nullable(),
   rootCause4m: z.string().nullable(),
   analysis7qc: z.string().nullable(),
@@ -198,12 +237,16 @@ export const kaizenSchema = z.object({
   annualSaving: rupeesSchema.nullable(),
   /** What it cost to put in, ₹. 0 is an answer (it cost nothing); null is "not stated". */
   implementationCost: rupeesSchema.nullable(),
+  /** The calculator's lines and working, when the saving came from it; null when typed. */
+  savingCalc: kaizenSavingCalcSchema.nullable(),
   ideaBy: z.string().nullable(),
   implementedBy: z.string().nullable(),
 
   status: kaizenStatusSchema,
   /** First submission. A resubmission after SENT_BACK does not move it. */
   submittedAt: isoDateTimeSchema.nullable(),
+  /** Times the author took it back to edit it after submitting (R-94), 0 to `KAIZEN_MAX_REOPENS`. */
+  reopenCount: z.number().int().min(0),
   /** When the Coordinator approved it; null unless APPROVED. Sustain checks count from it. */
   approvedAt: isoDateTimeSchema.nullable(),
   /** The 30/60/90-day checks recorded so far, oldest first. Empty unless APPROVED. */
@@ -229,12 +272,14 @@ export type KaizenDetail = z.infer<typeof kaizenDetailSchema>;
 
 /** The sheet's fields as a writer sends them. Every one optional: a draft is saved per field. */
 export const kaizenFieldsSchema = z.object({
+  department: clearable(shortText),
   machine: clearable(shortText),
   lineArea: clearable(shortText),
   implementedOn: clearable(isoDateSchema),
   teamMembers: clearable(longText),
   theme: clearable(z.string().trim().max(300)),
   target: clearable(z.string().trim().max(300)),
+  targetDate: clearable(isoDateSchema),
   problem5w1h: clearable(longText),
   rootCause4m: clearable(longText),
   analysis7qc: clearable(longText),
@@ -245,6 +290,7 @@ export const kaizenFieldsSchema = z.object({
   benefits: clearable(longText),
   annualSaving: rupeesSchema.nullable().optional(),
   implementationCost: rupeesSchema.nullable().optional(),
+  savingCalc: kaizenSavingCalcSchema.nullable().optional(),
   ideaBy: clearable(shortText),
   implementedBy: clearable(shortText),
 });
@@ -256,11 +302,15 @@ export type KaizenFields = z.infer<typeof kaizenFieldsSchema>;
  * Idempotent on `id`: the first copy creates the DRAFT (and its number), a later one
  * updates it while it is still DRAFT or SENT_BACK. The outbox replaces an unsynced
  * payload whole, so a sync upsert always carries every field the device holds.
- * The Zone is fixed at creation, because the number carries its code.
+ *
+ * `zoneId` may change or clear while the Kaizen is editable, and its number follows (R-88).
+ * `unitId` says where a Kaizen with no Zone belongs; with a Zone the Zone says, and once
+ * created the Unit is fixed. It is checked against the actor's scope (AZ-2), never trusted.
  */
 export const createKaizenRequestSchema = kaizenFieldsSchema.extend({
   id: uuidSchema,
-  zoneId: uuidSchema,
+  zoneId: uuidSchema.nullable().optional(),
+  unitId: uuidSchema.nullable().optional(),
 });
 export type CreateKaizenRequest = z.infer<typeof createKaizenRequestSchema>;
 
@@ -537,7 +587,7 @@ export type KaizenAnalysisQuery = z.infer<typeof kaizenAnalysisQuerySchema>;
 export const kaizenAnalysisRowSchema = z.object({
   /** Department key (as in the dashboard) or Zone id. */
   key: z.string(),
-  /** Department label or Zone name; null ⇒ "No department". */
+  /** Department label or Zone name; null ⇒ "No department", or "No zone" when `by=zone`. */
   label: z.string().nullable(),
   /** The Zone's code when `by=zone`. */
   zoneCode: z.string().nullable(),

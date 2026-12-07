@@ -19,7 +19,7 @@ import {
   type ResponseValue,
   type ZoneLocksResponse,
 } from '@audit5s/contracts';
-import { S_SECTION_ORDER, TOTAL_QUESTIONS, scoreZone } from '@audit5s/domain';
+import { S_SECTION_ORDER as ALL_SECTIONS, scoreZone } from '@audit5s/domain';
 import {
   FIXTURE_PASSWORD,
   captureEvidence,
@@ -31,6 +31,10 @@ import {
 } from './harness';
 import { RateLimitService } from '../src/common/rate-limit/rate-limit.service';
 import { ScorecardWorker } from '../src/modules/scorecards/scorecard.worker';
+
+/** The fixture checklists are 1S–5S only; Safety is covered in checklist-import.e2e. */
+const S_SECTION_ORDER = ALL_SECTIONS.filter((section) => section !== 'SAFETY');
+const TOTAL_QUESTIONS = S_SECTION_ORDER.length * 10;
 
 /**
  * The audit engine (PART 14, Phase 3 tests row).
@@ -884,6 +888,57 @@ describe('question responses', () => {
     expect(rows[0].n).toBe(1);
   });
 
+  it('takes copies of one answer that arrive together, as a retry overlapping the original', async () => {
+    const assignment = await assign(world.actors.CONSULTANT.userId);
+    const zoneId = await createZone('Z-53', 'Overlapping retry zone');
+    const { auditZoneId } = await startAuditWithZone({
+      token: consultantToken,
+      deviceId: CONSULTANT_DEVICE,
+      zoneId,
+      assignmentId: assignment.id,
+    });
+    const responseId = randomUUID();
+    const body = { checklistQuestionId: questionIds[0], value: 'SCORE_1' as const, answeredAt: new Date().toISOString() };
+
+    const copies = await Promise.all(
+      [1, 2, 3, 4].map(() =>
+        world.request('PUT', `${base}/audit-zones/${auditZoneId}/responses/${responseId}`, { token: consultantToken, body }),
+      ),
+    );
+    expect(copies.map((copy) => copy.status)).toEqual([200, 200, 200, 200]);
+  });
+
+  it('starts a new Zone only on a version the Super Admin published, or one since replaced', async () => {
+    const assignment = await assign(world.actors.CONSULTANT.userId);
+    const { auditId } = await startAuditWithZone({
+      token: consultantToken,
+      deviceId: CONSULTANT_DEVICE,
+      zoneId: await createZone('Z-54', 'Draft version zone'),
+      assignmentId: assignment.id,
+    });
+    const { rows: template } = await world.owner.query(
+      `INSERT INTO checklist_template (code, name, sort_order) VALUES ('PAINT_SHOP', 'Paint Shop', 1) RETURNING id`,
+    );
+    const versionOf = async (status: string, n: number) =>
+      (
+        await world.owner.query(
+          `INSERT INTO checklist_version (template_id, version_number, total_questions, content_hash, status)
+           VALUES ($1, $2, 50, $3, $4) RETURNING id`,
+          [template[0].id, n, `paint-v${n}`, status],
+        )
+      ).rows[0].id as string;
+    const putZone = async (code: string, checklistVersionId: string) =>
+      world.request('PUT', `${base}/audits/${auditId}/zones/${randomUUID()}`, {
+        token: consultantToken,
+        body: { zoneId: await createZone(code, code), sequenceNo: 2, checklistVersionId },
+      });
+
+    const draft = await putZone('Z-55', await versionOf('DRAFT', 2));
+    expect(draft.status).toBe(422);
+    const replaced = await putZone('Z-56', await versionOf('SUPERSEDED', 1));
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+  });
+
   it('derives numeric_score from the enum, never from the client (QR-1)', async () => {
     const assignment = await assign(world.actors.CONSULTANT.userId);
     const zoneId = await createZone('Z-36', 'QR-1 zone');
@@ -1338,6 +1393,25 @@ describe('finishing a Zone and an audit', () => {
 });
 
 describe('abort and resume (N7, §9.8)', () => {
+  it('pauses even when the resume Zone never reached the server (a Zone lock, 2026-11-26)', async () => {
+    const assignment = await assign(world.actors.CONSULTANT.userId);
+    const zoneId = await createZone('Z-98', 'Paused past a refused zone');
+    const { auditId } = await startAuditWithZone({
+      token: consultantToken,
+      deviceId: CONSULTANT_DEVICE,
+      zoneId,
+      assignmentId: assignment.id,
+    });
+
+    const paused = await world.request('POST', `${base}/audits/${auditId}/pause`, {
+      token: consultantToken,
+      body: { reason: 'Shift ended', resumeAuditZoneId: randomUUID(), resumeQuestionId: questionIds[0] },
+    });
+    expect(paused.status, JSON.stringify(paused.body)).toBe(200);
+    expect((paused.body as Audit).status).toBe('PAUSED');
+    expect((paused.body as Audit).resumeAuditZoneId).toBeNull();
+  });
+
   it('saves the work, keeps the cursors, and resumes at the same question', async () => {
     const assignment = await assign(world.actors.CONSULTANT.userId);
     const zoneId = await createZone('Z-43', 'Aborted zone');

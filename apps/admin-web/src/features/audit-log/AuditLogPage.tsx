@@ -23,7 +23,7 @@ import {
   EmptyState,
   ErrorNotice,
   Field,
-  Input,
+  DateInput,
   Select,
   Skeleton,
   Table,
@@ -67,6 +67,7 @@ export const ACTION_LABEL: Record<AuditLogAction, string> = {
   'evidence.added_after_completion': 'Added a photo to a finished audit',
   'audit.cancelled': 'Cancelled an audit',
   'audit.device_released': 'Released an audit from its phone',
+  'audit.device_taken_over': 'Moved their audit to another device',
   'audit.restarted': 'Restarted a finished audit',
   'report.generated': 'Generated a report',
   'report.token_revoked': 'Revoked a report link',
@@ -100,6 +101,7 @@ export const ACTION_LABEL: Record<AuditLogAction, string> = {
   'kaizen.sent_back': 'Sent a Kaizen back',
   'kaizen.rejected': 'Rejected a Kaizen',
   'kaizen.discarded': 'Deleted a draft Kaizen',
+  'kaizen.reopened': 'Took a submitted Kaizen back to edit it',
   'kaizen.sustain_checked': 'Checked a Kaizen is still in place',
 };
 
@@ -311,10 +313,10 @@ export function AuditLogPage() {
           </Select>
         </Field>
         <Field label="From">
-          <Input type="date" value={search.from ?? ''} max={search.to} onChange={(event) => set({ from: event.target.value || undefined })} />
+          <DateInput value={search.from ?? ''} max={search.to} onChange={(event) => set({ from: event.target.value || undefined })} />
         </Field>
         <Field label="To">
-          <Input type="date" value={search.to ?? ''} min={search.from} onChange={(event) => set({ to: event.target.value || undefined })} />
+          <DateInput value={search.to ?? ''} min={search.from} onChange={(event) => set({ to: event.target.value || undefined })} />
         </Field>
         {entries.data ? (
           <span className="gb-filters-count" aria-live="polite">

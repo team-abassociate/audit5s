@@ -9,6 +9,7 @@ import {
   discardLocalKaizen,
   getLocalKaizen,
   getLocalKaizenPhoto,
+  getLocalKaizenPhotoEdit,
   localKaizenCounts,
   refreshLocalKaizens,
   removeLocalKaizenPhoto,
@@ -78,7 +79,65 @@ function photo(kaizenId: string, kind: 'BEFORE' | 'AFTER' = 'BEFORE') {
   });
 }
 
+describe('an edited photo', () => {
+  const edit = {
+    original: { uri: 'file:///kaizen/original.jpg', width: 1920, height: 1080 },
+    steps: [{ type: 'rotate' as const }],
+  };
+  const edited = (kaizenId: string) =>
+    addLocalKaizenPhoto(database, {
+      kaizenId,
+      kind: 'BEFORE',
+      localFileUri: 'file:///kaizen/flattened.jpg',
+      byteSize: 1234,
+      checksumSha256: SHA,
+      isLiveCapture: true,
+      edit,
+    });
+
+  it('keeps its original and steps until it is replaced or removed', async () => {
+    const id = await newKaizen();
+    const first = await edited(id);
+    expect(await getLocalKaizenPhotoEdit(database, first)).toEqual(edit);
+
+    const second = await edited(id);
+    expect(await getLocalKaizenPhotoEdit(database, first)).toBeNull();
+    expect(await getLocalKaizenPhotoEdit(database, second)).toEqual(edit);
+
+    await removeLocalKaizenPhoto(database, second);
+    expect(await getLocalKaizenPhotoEdit(database, second)).toBeNull();
+  });
+
+  it('never sends the original or its steps to the server', async () => {
+    const id = await newKaizen();
+    await edited(id);
+    const queued = (await listOutbox(database)).find((row) => row.entityType === 'kaizen_photo');
+    expect(queued?.payload).not.toContain('original');
+  });
+
+  it('goes with a deleted draft, and a photo never edited has none', async () => {
+    const id = await newKaizen();
+    const plain = await photo(id, 'AFTER');
+    const marked = await edited(id);
+    expect(await getLocalKaizenPhotoEdit(database, plain)).toBeNull();
+
+    await discardLocalKaizen(database, id);
+    expect(await getLocalKaizenPhotoEdit(database, marked)).toBeNull();
+  });
+});
+
 describe('a draft, offline', () => {
+  it('leaves nothing behind when it cannot be queued, so a retry makes no duplicate', async () => {
+    await executor.exec('ALTER TABLE outbox RENAME TO outbox_away');
+    await expect(newKaizen()).rejects.toThrow();
+    await executor.exec('ALTER TABLE outbox_away RENAME TO outbox');
+    expect(await listLocalKaizens(database)).toEqual([]);
+
+    await newKaizen();
+    expect(await listLocalKaizens(database)).toHaveLength(1);
+    expect(await listOutbox(database)).toHaveLength(1);
+  });
+
   it('queues one upsert carrying the whole sheet, however many fields are saved', async () => {
     const id = await newKaizen();
     await saveLocalKaizenFields(database, id, { theme: 'Shadow board' });
@@ -347,6 +406,7 @@ function server(
     zoneCode: ZONE.code,
     zoneName: ZONE.name,
     department: null,
+    departmentLabel: null,
     authorUserId: 'aaaaaaaa-0000-4000-8000-0000000000aa',
     authorName: 'Sunita Kale',
     machine: null,
@@ -355,6 +415,7 @@ function server(
     teamMembers: null,
     theme: 'From the server',
     target: null,
+    targetDate: null,
     problem5w1h: null,
     rootCause4m: null,
     analysis7qc: null,
@@ -365,10 +426,12 @@ function server(
     benefits: null,
     annualSaving: null,
     implementationCost: null,
+    savingCalc: null,
     ideaBy: null,
     implementedBy: null,
     status: input.status,
     submittedAt: input.status === 'DRAFT' ? null : at,
+    reopenCount: 0,
     approvedAt: null,
     sustainChecks: [],
     nextSustainCheck: null,

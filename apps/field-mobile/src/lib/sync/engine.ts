@@ -21,12 +21,14 @@ import { setSyncMeta } from '../db/catalogue.repository';
 import {
   evidenceById,
   itemsInState,
+  isZoneHeld,
   markDeadLetter,
   auditsAwaitingPhotos,
   zonesAwaitingPhotos,
   markPending,
   markSettled,
   markSyncing,
+  parentHeldHere,
   readyItems,
   removeItem,
   removePrematureCommits,
@@ -137,6 +139,7 @@ export async function runSync(
   // rolled back to before Kaizen refuses the whole batch) must not take the other's with it.
   const structure = await drainDataQueue(database, transport, options, now, 'five-s', STRUCTURE_OPERATIONS);
   const kaizenStructure = await drainDataQueue(database, transport, options, now, 'kaizen', STRUCTURE_OPERATIONS);
+  await settleHeldZonePhotos(database);
   const media = await drainMediaQueue(database, transport, now);
   const rest = await drainDataQueue(database, transport, options, now, 'five-s');
   const kaizenRest = await drainDataQueue(database, transport, options, now, 'kaizen');
@@ -219,6 +222,59 @@ export async function recoverStaleWork(
   return reset;
 }
 
+/**
+ * A photo of a held Zone that dead-lettered before the media pass learned to hold it
+ * (0c7f996) stayed dead, and its "could not be uploaded" popup came back at every sign-in
+ * (staging, 2026-11-26). It can never go: it is held with its Zone, as a new one now is.
+ * Run after the structure pass, so a Zone held in this same sync counts.
+ */
+async function settleHeldZonePhotos(database: LocalDatabase): Promise<void> {
+  for (const row of await itemsInState(database, 'DEAD_LETTER')) {
+    // A 5S change the server refused because its audit was cancelled or had moved on, before
+    // the server learned to hold such items (staging, 2026-12-03): "N items need attention",
+    // and Retry refused them the same way. Settled like a held item, its reason kept.
+    if (OVERTAKEN_ENTITIES.has(row.entityType) && row.lastError !== null && OVERTAKEN.test(row.lastError)) {
+      await markSettled(database, row.id, `Held for review: ${row.lastError}`);
+      continue;
+    }
+    if (row.entityType !== 'evidence') continue;
+    const [photo] = await evidenceById(database, row.entityId);
+    if (!photo) continue;
+    // Likewise a photo of an audit that was cancelled, refused before this learned to set it
+    // aside (staging, 2026-12-03): what it said when it died is all the phone has to go on.
+    if (row.lastError !== null && AUDIT_CANCELLED.test(row.lastError)) {
+      await markEvidenceSynced(database, photo.id);
+      await markSettled(database, row.id, CANCELLED_NOTE);
+      continue;
+    }
+    if (!photo.auditZoneId || !(await isZoneHeld(database, photo.auditZoneId))) continue;
+    await markEvidenceSynced(database, photo.id);
+    await markSettled(database, row.id, 'Held for review: its Zone was held');
+  }
+}
+
+/**
+ * The server's answer for a photo of an audit that was cancelled (409, evidence.service
+ * `assertWritable`). Such a photo can never go: the audit it belongs to is over. On staging
+ * (2026-12-03) every person in a cancelled audit got "photos could not be uploaded" for its
+ * photos, with Retry the only way out, and Retry is refused the same way.
+ */
+const AUDIT_CANCELLED = /audit was cancelled/i;
+
+/**
+ * The server's two refusals of a 5S change its audit had overtaken: cancelled, or moved on to
+ * another stage (`held-item-detail.ts`, INVALID_STATE_TRANSITION). Never accepted on a retry.
+ * A photo has its own branch, kept with its own note.
+ */
+const OVERTAKEN = /audit was cancelled|already moved on to another stage/i;
+const OVERTAKEN_ENTITIES = new Set<string>(['audit', 'audit_zone', 'question_response']);
+const CANCELLED_NOTE = 'Not uploaded: its audit was cancelled';
+
+function isAuditCancelled(error: unknown): boolean {
+  const failure = error as { status?: number; message?: unknown } | null;
+  return failure?.status === 409 && typeof failure.message === 'string' && AUDIT_CANCELLED.test(failure.message);
+}
+
 // ----------------------------------------------------------------------- media queue
 
 /**
@@ -273,6 +329,21 @@ async function drainMediaQueue(
       await removeItem(database, item.id);
       uploaded += 1;
     } catch (error) {
+      // A photo of a Zone the server held for review is held with it, as a CONFLICT is:
+      // retrying cannot succeed, and a dead letter told the auditor to check the connection.
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 404 && row.auditZoneId && (await isZoneHeld(database, row.auditZoneId))) {
+        await markEvidenceSynced(database, row.id);
+        await markSettled(database, item.id, 'Held for review: its Zone was held');
+        continue;
+      }
+      // A photo of a cancelled audit is set aside, kept on the phone, rather than raising a
+      // popup whose Retry is refused again: the audit is over, so it has nowhere to go.
+      if (isAuditCancelled(error)) {
+        await markEvidenceSynced(database, row.id);
+        await markSettled(database, item.id, CANCELLED_NOTE);
+        continue;
+      }
       await recordFailure(database, item, error, now());
       failed += 1;
     }
@@ -466,6 +537,17 @@ async function applyVerdict(
     }
 
     case 'RETRY_AFTER_PARENT': {
+      // Unless the parent will never come: this phone settled it as held, cancelled or set
+      // aside. Then the child is held with it, and its reason said, rather than sent again at
+      // every sync for ever as "Saved on this device" (staging, 2026-12-03).
+      const parent = await heldParent(database, verdict.missingParent);
+      if (parent) {
+        if (row.entityType === 'evidence') await markEvidenceSynced(database, row.entityId);
+        if (row.entityType === 'kaizen_submission') await settleLocalKaizenSubmission(database, row.entityId);
+        await markSettled(database, row.id, `Held for review with its ${parent.word}: ${parent.reason}`);
+        result.conflicted += 1;
+        return;
+      }
       // Not a failure: the parent is in a later batch or a later cycle. The attempt count
       // is deliberately **not** incremented — a torn queue must not exhaust its retries on
       // work that is perfectly good.
@@ -515,6 +597,30 @@ async function applyVerdict(
 }
 
 // ---------------------------------------------------------------------------- helpers
+
+/** The parents a child can wait for, in words. */
+const PARENT_WORDS: Record<string, string> = {
+  audit: 'audit',
+  audit_zone: 'Zone',
+  question_response: 'answer',
+  evidence: 'photo',
+  kaizen: 'Kaizen',
+};
+
+/** A `kind:id` the server is waiting for that this phone will never send, with why. */
+async function heldParent(
+  database: LocalDatabase,
+  missingParent: string | undefined,
+): Promise<{ word: string; reason: string } | null> {
+  const at = missingParent?.indexOf(':') ?? -1;
+  if (!missingParent || at < 0) return null;
+  const kind = missingParent.slice(0, at);
+  const word = PARENT_WORDS[kind];
+  if (!word) return null;
+  const reason = await parentHeldHere(database, kind, missingParent.slice(at + 1));
+  return reason ? { word, reason: reason.replace(/^Held for review: /, '') } : null;
+}
+
 
 /**
  * One failed attempt, scheduled or abandoned by the **shared** retry policy.

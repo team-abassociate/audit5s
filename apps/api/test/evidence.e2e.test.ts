@@ -8,7 +8,7 @@ import {
   type Page,
   type UploadIntentResponse,
 } from '@audit5s/contracts';
-import { S_SECTION_ORDER } from '@audit5s/domain';
+import { S_SECTION_ORDER as ALL_SECTIONS } from '@audit5s/domain';
 import {
   TINY_JPEG,
   captureEvidence,
@@ -18,6 +18,9 @@ import {
   stopWorld,
   type TestWorld,
 } from './harness';
+
+/** The fixture checklists are 1S–5S only; Safety is covered in checklist-import.e2e. */
+const S_SECTION_ORDER = ALL_SECTIONS.filter((section) => section !== 'SAFETY');
 
 /**
  * The evidence surface (§8.7), the two-phase media commit (§9.4) and the upload controls
@@ -624,6 +627,53 @@ describe('invariant E-1 — classification is derived, never client-asserted', (
       token: consultantToken,
     });
     expect((stored.body as Evidence).classification).toBe('NONCONFORMITY');
+  });
+
+  it('R-91: keeps a summary photo’s slot as its classification, linked to no question', async () => {
+    const { auditId, auditZoneId } = await runningAudit();
+    const evidenceId = randomUUID();
+
+    await captureEvidence(world, {
+      token: consultantToken,
+      evidenceId,
+      auditId,
+      auditZoneId,
+      kind: 'SUMMARY_PHOTO',
+      classification: 'NONCONFORMITY',
+      deviceId: DEVICE_ID,
+    });
+
+    const stored = (await world.request('GET', `${base}/evidence/${evidenceId}`, { token: consultantToken }))
+      .body as Evidence;
+    expect(stored.classification).toBe('NONCONFORMITY');
+    expect(stored.questionResponseId).toBeNull();
+
+    const flagged = await world.request('PATCH', `${base}/evidence/${evidenceId}`, {
+      token: consultantToken,
+      body: { isSummaryFlagged: true },
+    });
+    expect(flagged.status).toBe(200);
+
+    // Never NEUTRAL: the slot it was added to is what it is.
+    const neutral = await world.request('PATCH', `${base}/evidence/${evidenceId}`, {
+      token: consultantToken,
+      body: { classification: 'NEUTRAL' },
+    });
+    expect(neutral.status).toBe(409);
+  });
+
+  it('R-91: refuses a summary photo with no Good or Nonconformity slot', async () => {
+    const { auditId, auditZoneId } = await runningAudit();
+    await expect(
+      captureEvidence(world, {
+        token: consultantToken,
+        evidenceId: randomUUID(),
+        auditId,
+        auditZoneId,
+        kind: 'SUMMARY_PHOTO',
+        deviceId: DEVICE_ID,
+      }),
+    ).rejects.toThrow(/upload-intent failed/);
   });
 });
 

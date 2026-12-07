@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   checklistQuestionTranslations,
@@ -58,6 +58,32 @@ export class ChecklistsRepository extends BaseRepository {
     return this.scoped(scope, {}, ...filters);
   }
 
+  /** A draft is the Super Admin's work in progress: no other role may list or open one. */
+  private noDraftsUnlessSuperAdmin(scope: ScopeContext): SQL | undefined {
+    return scope.actor.role === 'SUPER_ADMIN' ? undefined : ne(checklistVersions.status, 'DRAFT');
+  }
+
+  /**
+   * A hidden department (R-89) exists for a Super Admin alone: everyone else is never told
+   * of it, in a list, a lookup or the phone's catalogue. Needs `checklist_template` in the
+   * query.
+   */
+  private shown(scope: ScopeContext): SQL | undefined {
+    return scope.actor.role === 'SUPER_ADMIN' ? undefined : eq(checklistTemplates.isActive, true);
+  }
+
+  /**
+   * One version, looked up by id, of a hidden department (R-89): still readable to someone
+   * who can see an audit that used it, so an audit's own record keeps its questions. The
+   * audit tables' row-level security narrows the EXISTS to the audits the caller may see.
+   */
+  private shownOrAudited(scope: ScopeContext): SQL | undefined {
+    if (scope.actor.role === 'SUPER_ADMIN') return undefined;
+    return sql`(${checklistTemplates.isActive}
+      OR EXISTS (SELECT 1 FROM audit_zone az WHERE az.checklist_version_id = ${checklistVersions.id})
+      OR EXISTS (SELECT 1 FROM audit a WHERE a.checklist_version_id = ${checklistVersions.id}))`;
+  }
+
   async listTemplates(scope: ScopeContext, query: ListChecklistTemplatesQuery) {
     return this.db.transaction(async (tx) => {
       await setActorContext(tx, scope.actor.userId, scope.actor.role);
@@ -75,6 +101,7 @@ export class ChecklistsRepository extends BaseRepository {
           updatedAt: checklistTemplates.updatedAt,
           publishedVersionId: published.id,
           publishedVersionNumber: published.versionNumber,
+          publishedTotalQuestions: published.totalQuestions,
         })
         .from(checklistTemplates)
         // At most one published version per template, so the join cannot fan out — that
@@ -86,6 +113,7 @@ export class ChecklistsRepository extends BaseRepository {
         .where(
           this.everything(
             scope,
+            this.shown(scope),
             query.includeArchived ? undefined : isNull(checklistTemplates.archivedAt),
             // Unclassified templates come through every filter (0018, 0042): no industry
             // means "offered everywhere", so narrowing to Hospital must not hide a template
@@ -126,6 +154,7 @@ export class ChecklistsRepository extends BaseRepository {
           updatedAt: checklistTemplates.updatedAt,
           publishedVersionId: published.id,
           publishedVersionNumber: published.versionNumber,
+          publishedTotalQuestions: published.totalQuestions,
         })
         .from(checklistTemplates)
         // At most one published version per template, so the join cannot fan out — that
@@ -134,7 +163,7 @@ export class ChecklistsRepository extends BaseRepository {
           published,
           and(eq(published.templateId, checklistTemplates.id), eq(published.status, 'PUBLISHED')),
         )
-        .where(and(eq(checklistTemplates.id, templateId), this.everything(scope)))
+        .where(and(eq(checklistTemplates.id, templateId), this.everything(scope, this.shown(scope))))
         .limit(1);
       return row ?? null;
     });
@@ -156,6 +185,25 @@ export class ChecklistsRepository extends BaseRepository {
     });
   }
 
+  /**
+   * Audits not yet finished that use any version of this department (R-89). Hiding it
+   * would take its questions off a phone mid-audit, so the hide waits until this is zero.
+   */
+  async countOpenAuditsUsingTemplate(scope: ScopeContext, templateId: string): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      await setActorContext(tx, scope.actor.userId, scope.actor.role);
+      const result = await tx.execute(sql`
+        SELECT count(DISTINCT a.id)::int AS n
+          FROM audit a
+          LEFT JOIN audit_zone az ON az.audit_id = a.id
+          JOIN checklist_version cv ON cv.id = coalesce(az.checklist_version_id, a.checklist_version_id)
+         WHERE cv.template_id = ${templateId}
+           AND a.status IN ('ASSIGNED', 'READY', 'IN_PROGRESS', 'PAUSED')
+           AND ${this.everything(scope)}`);
+      return (result as unknown as { rows: Array<{ n: number }> }).rows[0]?.n ?? 0;
+    });
+  }
+
   async listVersions(scope: ScopeContext, query: ListChecklistVersionsQuery) {
     return this.db.transaction(async (tx) => {
       await setActorContext(tx, scope.actor.userId, scope.actor.role);
@@ -166,12 +214,20 @@ export class ChecklistsRepository extends BaseRepository {
         .where(
           this.everything(
             scope,
+            this.shown(scope),
             query.status ? eq(checklistVersions.status, query.status) : undefined,
             query.templateId ? eq(checklistVersions.templateId, query.templateId) : undefined,
-            query.cursor ? gt(checklistVersions.id, query.cursor) : undefined,
+            // The cursor is the last row's id, but the page continues in the list's own order
+            // (department, then newest version first), not in id order.
+            query.cursor
+              ? sql`(${checklistTemplates.sortOrder}, ${checklistTemplates.id}, -${checklistVersions.versionNumber}) >
+                  (select t.sort_order, t.id, -v.version_number from checklist_version v
+                   join checklist_template t on t.id = v.template_id where v.id = ${query.cursor})`
+              : undefined,
+            this.noDraftsUnlessSuperAdmin(scope),
           ),
         )
-        .orderBy(asc(checklistTemplates.sortOrder), desc(checklistVersions.versionNumber))
+        .orderBy(asc(checklistTemplates.sortOrder), asc(checklistTemplates.id), desc(checklistVersions.versionNumber))
         .limit(query.limit + 1);
     });
   }
@@ -183,7 +239,12 @@ export class ChecklistsRepository extends BaseRepository {
         .select(versionColumns)
         .from(checklistVersions)
         .innerJoin(checklistTemplates, eq(checklistTemplates.id, checklistVersions.templateId))
-        .where(and(eq(checklistVersions.id, versionId), this.everything(scope)))
+        .where(
+          and(
+            eq(checklistVersions.id, versionId),
+            this.everything(scope, this.noDraftsUnlessSuperAdmin(scope), this.shownOrAudited(scope)),
+          ),
+        )
         .limit(1);
       return row ?? null;
     });
@@ -274,7 +335,7 @@ export class ChecklistsRepository extends BaseRepository {
         .select(versionColumns)
         .from(checklistVersions)
         .innerJoin(checklistTemplates, eq(checklistTemplates.id, checklistVersions.templateId))
-        .where(this.everything(scope, eq(checklistVersions.status, 'PUBLISHED')))
+        .where(this.everything(scope, this.shown(scope), eq(checklistVersions.status, 'PUBLISHED')))
         .orderBy(asc(checklistTemplates.sortOrder));
     });
   }
@@ -307,7 +368,21 @@ export class ChecklistsRepository extends BaseRepository {
         .limit(1);
 
       if (!version) return { outcome: 'NOT_FOUND' as const };
-      if (version.status !== 'DRAFT') return { outcome: 'NOT_DRAFT' as const, status: version.status };
+
+      // One publish per template at a time: two at once (two versions chosen together) would
+      // both supersede the same row, and the second would trip `checklist_version_one_published`.
+      // The status is read again after the lock, so a double click finds it already published.
+      await tx
+        .select({ id: checklistTemplates.id })
+        .from(checklistTemplates)
+        .where(eq(checklistTemplates.id, version.templateId))
+        .for('update');
+      const [current] = await tx
+        .select({ status: checklistVersions.status })
+        .from(checklistVersions)
+        .where(eq(checklistVersions.id, versionId));
+      version.status = current!.status;
+      if (version.status === 'PUBLISHED') return { outcome: 'NOT_DRAFT' as const, status: version.status };
 
       const [previous] = await tx
         .select({ id: checklistVersions.id })
@@ -331,9 +406,15 @@ export class ChecklistsRepository extends BaseRepository {
           .where(eq(checklistVersions.id, previous.id));
       }
 
+      // A draft is stamped on its first publish. A superseded or deactivated version going
+      // back into use keeps its original stamp: CV-1 lets only its status columns change.
       await tx
         .update(checklistVersions)
-        .set({ status: 'PUBLISHED', publishedAt: sql`now()`, publishedByUserId })
+        .set(
+          version.status === 'DRAFT'
+            ? { status: 'PUBLISHED', publishedAt: sql`now()`, publishedByUserId }
+            : { status: 'PUBLISHED', supersededAt: null, supersededByVersionId: null },
+        )
         .where(eq(checklistVersions.id, versionId));
 
       await afterWrite?.(tx as Transaction);

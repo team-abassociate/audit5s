@@ -75,13 +75,15 @@ describe('the Kaizen state machine', () => {
     ).toBe(true);
   });
 
-  it('ends at APPROVED and REJECTED, and has no edge out of them', () => {
+  it('ends at REJECTED, and leaves APPROVED only by the author reopening it (R-94)', () => {
     for (const role of ['ZONE_LEADER', 'COORDINATOR', 'SUPER_ADMIN'] as const) {
-      expect(nextStatuses('kaizen', 'APPROVED', role)).toEqual([]);
       expect(nextStatuses('kaizen', 'REJECTED', role)).toEqual([]);
     }
+    expect(nextStatuses('kaizen', 'APPROVED', 'ZONE_LEADER')).toEqual(['DRAFT']);
+    expect(nextStatuses('kaizen', 'APPROVED', 'COORDINATOR')).toEqual(['DRAFT']);
     expect(nextStatuses('kaizen', 'SUBMITTED', 'COORDINATOR')).toEqual(['APPROVED', 'SENT_BACK', 'REJECTED']);
-    expect(nextStatuses('kaizen', 'SUBMITTED', 'ZONE_LEADER')).toEqual([]);
+    // R-94: the author takes it back to fix it before review (the service caps it at two).
+    expect(nextStatuses('kaizen', 'SUBMITTED', 'ZONE_LEADER')).toEqual(['DRAFT']);
   });
 });
 
@@ -92,8 +94,11 @@ describe('Kaizen permissions', () => {
     expect(grantFor('CONSULTANT', 'kaizen:read')?.resolver).toBe('assigned_units');
     expect(grantFor('COORDINATOR', 'kaizen:review')?.resolver).toBe('own_unit');
     expect(grantFor('ZONE_LEADER', 'kaizen:review')).toBeNull();
-    expect(grantFor('CONSULTANT', 'kaizen:create')).toBeNull();
-    expect(grantFor('COORDINATOR', 'kaizen:create')).toBeNull();
+    // R-95: a Consultant granted Kaizen files one in a Unit they are assigned to; never reviews.
+    expect(grantFor('CONSULTANT', 'kaizen:create')?.resolver).toBe('assigned_units');
+    expect(grantFor('CONSULTANT', 'kaizen:review')).toBeNull();
+    // R-88: anyone in the Unit may record one.
+    expect(grantFor('COORDINATOR', 'kaizen:create')?.resolver).toBe('own_unit');
     // R-18, through the rule rather than a cell.
     expect(findPermission('kaizen:review')?.grants.SUPER_ADMIN?.resolver).toBe('organization');
   });
@@ -101,7 +106,7 @@ describe('Kaizen permissions', () => {
 
 describe('missingKaizenFields', () => {
   it('names every empty required step in form order, and takes "No" as an answer', () => {
-    expect(missingKaizenFields({ machine: '  ', theme: 'x', horizontalDeployment: false })).toEqual([
+    expect(missingKaizenFields({ machine: '  ', theme: 'x', horizontalDeployment: false, zoneId: 'z' })).toEqual([
       'machine',
       'lineArea',
       'implementedOn',
@@ -113,6 +118,16 @@ describe('missingKaizenFields', () => {
       'ideaBy',
       'implementedBy',
     ]);
+  });
+
+  it('wants a Zone or a department, either or both (R-88)', () => {
+    const asks = (sheet: Parameters<typeof missingKaizenFields>[0]) =>
+      missingKaizenFields(sheet).includes('zoneOrDepartment');
+    expect(asks({})).toBe(true);
+    expect(asks({ department: '  ', zoneId: null })).toBe(true);
+    expect(asks({ zoneId: 'z' })).toBe(false);
+    expect(asks({ department: 'Stores' })).toBe(false);
+    expect(asks({ department: 'Stores', zoneId: 'z' })).toBe(false);
   });
 });
 

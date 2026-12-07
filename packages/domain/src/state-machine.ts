@@ -334,20 +334,28 @@ export const CORRECTIVE_ACTION_TRANSITIONS: readonly Transition<CorrectiveAction
  * edges in SQL; this is the one the API and both clients ask.
  *
  * The author is not a role, so "only the author submits" is the service's scope check
- * (`kaizen:create` under `own_record`), not an edge. APPROVED and REJECTED have no way out.
+ * (`kaizen:create` under `own_record`), not an edge. REJECTED has no way out; APPROVED only
+ * the author's reopen (R-94), which sends it round review again.
  */
 export const KAIZEN_TRANSITIONS: readonly Transition<KaizenStatus>[] = [
-  { from: 'DRAFT', to: 'SUBMITTED', actors: ['ZONE_LEADER'], guards: ['kaizen_sheet_complete'] },
+  // R-88: a Coordinator records one too. The service approves theirs on submit: no one reviews it.
+  // R-95: a Consultant granted Kaizen files one too, in a Unit they are assigned to.
+  { from: 'DRAFT', to: 'SUBMITTED', actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'], guards: ['kaizen_sheet_complete'] },
   {
     from: 'SENT_BACK',
     to: 'SUBMITTED',
-    actors: ['ZONE_LEADER'],
+    actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'],
     guards: ['kaizen_sheet_complete'],
     note: 'Edit & resubmit',
   },
   { from: 'SUBMITTED', to: 'APPROVED', actors: ['COORDINATOR'] },
   { from: 'SUBMITTED', to: 'SENT_BACK', actors: ['COORDINATOR'], guards: ['reason_given'] },
   { from: 'SUBMITTED', to: 'REJECTED', actors: ['COORDINATOR'], guards: ['reason_given'] },
+  // R-94: the author takes it back to fix it, awaiting review or approved, at most
+  // KAIZEN_MAX_REOPENS times in all. A Coordinator's own is approved on submit, so only an
+  // approved one is theirs to reopen; resubmitted, it is approved again.
+  { from: 'SUBMITTED', to: 'DRAFT', actors: ['ZONE_LEADER', 'CONSULTANT'], note: 'Author reopens to edit' },
+  { from: 'APPROVED', to: 'DRAFT', actors: ['ZONE_LEADER', 'COORDINATOR', 'CONSULTANT'], note: 'Author reopens to edit; reviewed again' },
 ];
 
 const TABLES = {

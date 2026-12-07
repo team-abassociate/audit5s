@@ -33,22 +33,26 @@ const rowColumns = {
   unitName: units.name,
   zoneCode: zones.code,
   zoneName: zones.name,
-  department: zones.departmentHint,
+  zoneDepartment: zones.departmentHint,
 };
 
 export type KaizenRow = typeof kaizens.$inferSelect & {
   unitName: string;
-  zoneCode: string;
-  zoneName: string;
-  department: string | null;
+  zoneCode: string | null;
+  zoneName: string | null;
+  /** The Zone's `department_hint`; the row's own `department` is what the author typed. */
+  zoneDepartment: string | null;
 };
 export type KaizenReviewRow = typeof kaizenReviews.$inferSelect;
 export type KaizenPhotoRow = typeof kaizenPhotos.$inferSelect;
 export type KaizenSustainCheckRow = typeof kaizenSustainChecks.$inferSelect;
 
-/** When it was approved: the APPROVED review's time (there is at most one: APPROVED is final). */
-const approvedAtSql = sql<Date | string | null>`(SELECT max(r.created_at) FROM kaizen_review r
-  WHERE r.kaizen_id = ${kaizens.id} AND r.decision = 'APPROVED')`;
+/**
+ * When it was approved: the latest APPROVED review's time, and only while it is APPROVED. R-94:
+ * the author may reopen an approved Kaizen, which is then approved again (or not).
+ */
+const approvedAtSql = sql<Date | string | null>`(CASE WHEN ${kaizens.status} = 'APPROVED' THEN
+  (SELECT max(r.created_at) FROM kaizen_review r WHERE r.kaizen_id = ${kaizens.id} AND r.decision = 'APPROVED') END)`;
 /** The latest sustain mark recorded, 0 for none (R-69). */
 const lastMarkSql = sql`(SELECT coalesce(max(c.day_mark), 0) FROM kaizen_sustain_check c
   WHERE c.kaizen_id = ${kaizens.id})`;
@@ -90,6 +94,15 @@ export class KaizensRepository extends BaseRepository {
       return row ? flatten(row) : null;
     };
     return tx ? run(tx) : this.inTransaction(scope, run);
+  }
+
+  /**
+   * Takes the Kaizen's row lock for the rest of `tx`, so a check read after it still holds
+   * when the write lands. Without it, two moves at once (submit and an edit, two photos for
+   * one box) both passed their checks and the loser hit a database guard as a 500.
+   */
+  async lock(tx: Transaction, kaizenId: string): Promise<void> {
+    await tx.select({ id: kaizens.id }).from(kaizens).where(eq(kaizens.id, kaizenId)).for('update');
   }
 
   async list(scope: ScopeContext, query: ListKaizensQuery): Promise<KaizenRow[]> {
@@ -207,16 +220,17 @@ export class KaizensRepository extends BaseRepository {
     return tx ? run(tx) : this.inTransaction(scope, run);
   }
 
-  async findPhoto(scope: ScopeContext, photoId: string): Promise<KaizenPhotoRow | null> {
-    return this.inTransaction(scope, async (tx) => {
-      const [row] = await tx
+  async findPhoto(scope: ScopeContext, photoId: string, tx?: Transaction): Promise<KaizenPhotoRow | null> {
+    const run = async (t: Transaction) => {
+      const [row] = await t
         .select()
         .from(kaizenPhotos)
         .innerJoin(kaizens, eq(kaizens.id, kaizenPhotos.kaizenId))
         .where(this.scoped(scope, scopeColumns, eq(kaizenPhotos.id, photoId)))
         .limit(1);
       return row?.kaizen_photo ?? null;
-    });
+    };
+    return tx ? run(tx) : this.inTransaction(scope, run);
   }
 
   /**
@@ -241,13 +255,14 @@ export class KaizensRepository extends BaseRepository {
           lastInPlace: sql<boolean | null>`(SELECT c.in_place FROM kaizen_sustain_check c
             WHERE c.kaizen_id = ${kaizens.id} ORDER BY c.day_mark DESC LIMIT 1)`,
           annualSaving: kaizens.annualSaving,
-          department: zones.departmentHint,
+          // R-88: what the author typed, else what the Zone says.
+          department: sql<string | null>`coalesce(nullif(trim(${kaizens.department}), ''), ${zones.departmentHint})`,
           zoneId: kaizens.zoneId,
           zoneName: zones.name,
           zoneCode: zones.code,
         })
         .from(kaizens)
-        .innerJoin(zones, eq(zones.id, kaizens.zoneId))
+        .leftJoin(zones, eq(zones.id, kaizens.zoneId))
         .where(
           this.scoped(
             scope,
@@ -282,13 +297,23 @@ export class KaizensRepository extends BaseRepository {
     return zone ?? null;
   }
 
+  /** The Unit a Kaizen with no Zone is filed in, by the same test: out of scope reads as absent. */
+  async unitForCreate(scope: ScopeContext, unitId: string, tx: Transaction): Promise<string | null> {
+    const [unit] = await tx
+      .select({ id: units.id })
+      .from(units)
+      .where(this.scoped(scope, { unitId: units.id }, eq(units.id, unitId), isNull(units.archivedAt)))
+      .limit(1);
+    return unit?.id ?? null;
+  }
+
   // --------------------------------------------------------------------- writes
 
   /** The DRAFT, numbered by 0044's trigger. Unit and author come from the server, never the body. */
   async insert(
     tx: Transaction,
     scope: ScopeContext,
-    values: { id: string; zoneId: string; unitId: string } & KaizenColumns,
+    values: { id: string; zoneId: string | null; unitId: string } & KaizenColumns,
   ): Promise<void> {
     await tx.insert(kaizens).values({
       ...values,
@@ -318,6 +343,22 @@ export class KaizensRepository extends BaseRepository {
         lastSubmissionId: submissionId,
       })
       .where(and(eq(kaizens.id, kaizenId), inArray(kaizens.status, ['DRAFT', 'SENT_BACK'])))
+      .returning({ id: kaizens.id });
+    return updated.length > 0;
+  }
+
+  /**
+   * R-94: the author takes a SUBMITTED or APPROVED Kaizen back to DRAFT, counting the reopen.
+   * False ⇒ it moved, or ran out of reopens, by the time the lock came. 0072's trigger holds
+   * the same.
+   */
+  async reopen(tx: Transaction, kaizenId: string, maxReopens: number): Promise<boolean> {
+    const updated = await tx
+      .update(kaizens)
+      .set({ status: 'DRAFT', reopenCount: sql`${kaizens.reopenCount} + 1` })
+      .where(
+        and(eq(kaizens.id, kaizenId), inArray(kaizens.status, ['SUBMITTED', 'APPROVED']), lt(kaizens.reopenCount, maxReopens)),
+      )
       .returning({ id: kaizens.id });
     return updated.length > 0;
   }
@@ -431,7 +472,7 @@ export class KaizensRepository extends BaseRepository {
       .select(rowColumns)
       .from(kaizens)
       .innerJoin(units, eq(units.id, kaizens.unitId))
-      .innerJoin(zones, eq(zones.id, kaizens.zoneId));
+      .leftJoin(zones, eq(zones.id, kaizens.zoneId));
   }
 }
 
@@ -449,9 +490,9 @@ function listFilters(query: KaizenRegisterQuery): Array<SQL | undefined> {
 function flatten(row: {
   kaizen: typeof kaizens.$inferSelect;
   unitName: string;
-  zoneCode: string;
-  zoneName: string;
-  department: string | null;
+  zoneCode: string | null;
+  zoneName: string | null;
+  zoneDepartment: string | null;
 }): KaizenRow {
   const { kaizen, ...rest } = row;
   return { ...kaizen, ...rest };

@@ -5,6 +5,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   smallint,
@@ -21,6 +22,7 @@ import {
   kaizenWasteEnum,
   roleEnum,
 } from './enums';
+import type { KaizenSavingCalc } from '@audit5s/contracts';
 import { units, users } from './identity';
 import { zones } from './zones';
 
@@ -41,13 +43,12 @@ export const kaizens = pgTable(
   {
     /** Device-minted, so a create replayed through the outbox is the same row. */
     id: uuid('id').primaryKey(),
-    /** Set from the Zone by the numbering trigger; a client cannot choose it. */
+    /** Set from the Zone by the numbering trigger when there is one; else checked against the actor. */
     unitId: uuid('unit_id')
       .notNull()
       .references(() => units.id, { onDelete: 'restrict' }),
-    zoneId: uuid('zone_id')
-      .notNull()
-      .references(() => zones.id, { onDelete: 'restrict' }),
+    /** A Zone, a typed `department`, or both (R-88, 0067). */
+    zoneId: uuid('zone_id').references(() => zones.id, { onDelete: 'restrict' }),
     authorUserId: uuid('author_user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
@@ -59,12 +60,15 @@ export const kaizens = pgTable(
     kaizenSeq: integer('kaizen_seq').notNull().$defaultFn(() => 0),
     kaizenNo: text('kaizen_no').notNull().$defaultFn(() => ''),
 
+    department: text('department'),
     machine: text('machine'),
     lineArea: text('line_area'),
     implementedOn: date('implemented_on', { mode: 'string' }),
     teamMembers: text('team_members'),
     theme: text('theme'),
     target: text('target'),
+    /** Owner, 2026-11-24 (0069). The day the target is to be met; NULL is "not stated". */
+    targetDate: date('target_date', { mode: 'string' }),
     problem5w1h: text('problem_5w1h'),
     rootCause4m: text('root_cause_4m'),
     analysis7qc: text('analysis_7qc'),
@@ -76,6 +80,8 @@ export const kaizens = pgTable(
     annualSaving: numeric('annual_saving', { precision: 14, scale: 2 }),
     /** Owner, 2026-10-11 (0046). Zero is an answer; NULL is "not stated". */
     implementationCost: numeric('implementation_cost', { precision: 14, scale: 2 }),
+    /** Owner, 2026-11-15 (0068). The savings calculator's lines and working; NULL when typed. */
+    savingCalc: jsonb('saving_calc').$type<KaizenSavingCalc>(),
     ideaBy: text('idea_by'),
     implementedBy: text('implemented_by'),
 
@@ -83,6 +89,8 @@ export const kaizens = pgTable(
     /** First submission; a resubmission does not move it. Dashboard periods count by it. */
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     lastSubmissionId: uuid('last_submission_id'),
+    /** R-94 (0071): times the author took it back from SUBMITTED to edit it; at most 2. */
+    reopenCount: smallint('reopen_count').notNull().default(0),
     /** Set when the author discards the DRAFT (R-49, 0045). Left out of every list; never deleted. */
     discardedAt: timestamp('discarded_at', { withTimezone: true }),
     ...timestamps,

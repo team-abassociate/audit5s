@@ -2,12 +2,23 @@ name: Staging deploy
 
 # Temporary (R-84). Staging never publishes an OTA update, so no phone on production changes.
 # Send a short branch by hand: gh workflow run deploy-staging.yml --ref <branch>
+# It deploys only a branch that contains what staging runs now (merge that branch in first);
+# -f replace=true replaces it anyway, once agreed with whoever deployed it.
 on:
   workflow_dispatch:
+    inputs:
+      replace:
+        description: >-
+          Replace what staging runs even though this branch does not contain it. Others' work
+          then leaves staging until it is merged back: agree it with them first.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   packages: write
+  # The guard below reads which commit the last staging deploy ran.
+  actions: read
 
 jobs:
   deploy:
@@ -19,6 +30,28 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The whole history, so the guard can tell whether this branch contains staging's.
+          fetch-depth: 0
+      # Several people send branches to the one staging, and a branch without the others' work
+      # took it off staging, unseen (owner, 2026-12-01). So a deploy goes ahead only if this
+      # branch contains the commit staging runs now: merge it in first, then deploy.
+      - name: Keep what staging runs
+        if: ${{ !inputs.replace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-staging.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.head_sha) \(.head_branch) \(.actor.login)"')
+          read -r sha branch who <<< "$last"
+          if [ -z "$sha" ]; then echo "No earlier staging deploy: nothing to keep."; exit 0; fi
+          git fetch --quiet origin "$sha" || true
+          if git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
+            echo "This branch contains what staging runs ($branch, ${sha:0:7}, deployed by $who)."
+          else
+            echo "::error title=Staging runs work this branch does not have::Staging runs $branch (${sha:0:7}), deployed by $who. Merge it into $GITHUB_REF_NAME first (git fetch origin $branch && git merge origin/$branch), push, and deploy again. To replace it anyway, agree it with $who and run with replace=true."
+            exit 1
+          fi
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -32,6 +65,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/team-abassociate/audit5s-api:staging-${{ github.sha }}
+          # Layers kept between runs: only what changed is rebuilt.
+          cache-from: type=gha,scope=staging-api
+          cache-to: type=gha,scope=staging-api,mode=max
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -39,6 +75,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/team-abassociate/audit5s-web:staging-${{ github.sha }}
+          # Layers kept between runs: only what changed is rebuilt.
+          cache-from: type=gha,scope=staging-web
+          cache-to: type=gha,scope=staging-web,mode=max
       - name: Deploy to staging
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}

@@ -10,7 +10,7 @@ import {
   type KaizenStatus,
   type Page,
 } from '@audit5s/contracts';
-import { formatAge, formatDate, formatRupees, groupLeaderKaizens, zoneDisplayLabel } from '@audit5s/domain';
+import { formatAge, formatDate, formatRupees, groupLeaderKaizens, kaizenPlace, zoneDisplayLabel } from '@audit5s/domain';
 import {
   Button,
   Card,
@@ -65,8 +65,11 @@ export function validateKaizensSearch(search: Record<string, unknown>): KaizensS
 const PAGE = 100;
 
 export function KaizensPage() {
-  const { can } = useSession();
-  const author = can('kaizen', 'create');
+  const { can, scope } = useSession();
+  // A Super Admin also records Kaizens (R-85), but reads every Unit's, not just their own;
+  // so does a Consultant who records them (R-95), for the Units they serve.
+  const records = can('kaizen', 'create');
+  const author = records && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
   const search = useSearch({ strict: false }) as KaizensSearch;
   const navigate = useNavigate();
   const panel = useRoutedPanel('kaizen');
@@ -116,6 +119,13 @@ export function KaizensPage() {
           <CardHeader
             title="Kaizens"
             description="Every submitted Kaizen in your Units. Open one to read the sheet, review it, or download it as a PDF."
+            action={
+              records ? (
+                <Link to="/kaizen/new" className="gb-btn gb-btn--primary">
+                  + New Kaizen
+                </Link>
+              ) : undefined
+            }
           />
         )}
         <div className="gb-filters">
@@ -132,7 +142,7 @@ export function KaizensPage() {
               }
             >
               <option value="">Any</option>
-              {KAIZEN_STATUSES.filter((value) => author || value !== 'DRAFT').map((value) => (
+              {KAIZEN_STATUSES.filter((value) => records || value !== 'DRAFT').map((value) => (
                 <option key={value} value={value}>
                   {KAIZEN_STATUS_LABEL[value]}
                 </option>
@@ -213,7 +223,7 @@ function KaizenRows({
             </Td>
             <Td>
               {kaizen.authorName}
-              <div className="text-xs text-muted">{zoneDisplayLabel(kaizen.zoneCode, kaizen.zoneName)}</div>
+              <div className="text-xs text-muted">{kaizenPlace(kaizen)}</div>
             </Td>
             <Td className="gb-data text-right">{kaizen.annualSaving === null ? '—' : formatRupees(kaizen.annualSaving)}</Td>
             <Td className="gb-data">
@@ -248,8 +258,10 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
  * queue, then Top 3 approved by saving over the last 30 days. A row opens on the list.
  */
 export function KaizenOverviewPage() {
-  const { can } = useSession();
-  return can('kaizen', 'create') ? <LeaderOverview /> : <ReviewerOverview />;
+  const { can, scope } = useSession();
+  // R-95: a Consultant who records Kaizens keeps the reader's overview of their Units.
+  const leader = can('kaizen', 'create') && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
+  return leader ? <LeaderOverview /> : <ReviewerOverview />;
 }
 
 /**
@@ -505,7 +517,7 @@ export function KaizenAnalysisPage() {
             <tbody>
               {analysis.data.rows.map((row) => (
                 <tr key={row.key}>
-                  <Td>{row.zoneCode ? zoneDisplayLabel(row.zoneCode, row.label ?? '') : (row.label ?? 'No department')}</Td>
+                  <Td>{row.zoneCode ? zoneDisplayLabel(row.zoneCode, row.label ?? '') : (row.label ?? (by === 'zone' ? 'No zone' : 'No department'))}</Td>
                   <Td className="gb-data text-right">{row.total}</Td>
                   <Td className="gb-data text-right">{row.approved}</Td>
                   <Td className="gb-data text-right">{row.pending}</Td>

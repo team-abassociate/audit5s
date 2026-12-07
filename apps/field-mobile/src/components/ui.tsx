@@ -602,6 +602,7 @@ export function Field({
   containerStyle,
   revealable,
   inputRef,
+  trailingIcon,
   ...rest
 }: TextInputProps & {
   /** The text box itself — `useRequiredFields().input(key)` scrolls to it and focuses it. */
@@ -612,6 +613,8 @@ export function Field({
   containerStyle?: StyleProp<ViewStyle>;
   /** A password: typed hidden, with a Show / Hide toggle so the person can check it. */
   revealable?: boolean;
+  /** A symbol at the box's right end saying what kind of box it is — a calendar on a date. */
+  trailingIcon?: IconName;
 }) {
   const styles = useStyles();
   const theme = useTheme();
@@ -625,6 +628,7 @@ export function Field({
         styles.input,
         rest.multiline && styles.inputMultiline,
         revealable && styles.inputRevealable,
+        trailingIcon ? styles.inputWithIcon : null,
         error ? styles.inputError : null,
       ]}
       placeholderTextColor={theme.color.muted}
@@ -656,6 +660,13 @@ export function Field({
             >
               <Text style={styles.revealText}>{revealed ? 'Hide' : 'Show'}</Text>
             </Pressable>
+          </View>
+        ) : trailingIcon ? (
+          <View>
+            {input}
+            <View style={styles.trailingIcon} pointerEvents="none">
+              <Icon name={trailingIcon} color={theme.color.ink2} size={20} />
+            </View>
           </View>
         ) : (
           input
@@ -772,12 +783,18 @@ export function Button({
  * `gb-notice`: a problem rendered where the user is looking — a crit rail, not a yellow
  * slip. The slip is reserved for the one thing someone must act on.
  */
-export function ErrorBanner({ message }: { message: string | null }) {
+/** `detail` is the technical cause, small beneath the sentence: there for a screenshot, not to be read. */
+export function ErrorBanner({ message, detail }: { message: string | null; detail?: string | null }) {
   const styles = useStyles();
   if (!message) return null;
   return (
     <View style={styles.notice} accessibilityRole="alert" accessibilityLiveRegion="polite">
       <Text style={styles.noticeText}>{message}</Text>
+      {detail ? (
+        <Text style={styles.muted} selectable>
+          {detail}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -1092,6 +1109,7 @@ export function SelectField<T extends string>({
   onChange,
   placeholder = 'Choose…',
   searchable = false,
+  trigger,
 }: {
   label: string;
   options: ReadonlyArray<{ value: T; label: string; detail?: string | null }>;
@@ -1100,6 +1118,11 @@ export function SelectField<T extends string>({
   placeholder?: string;
   /** A search box over the options, for a list long enough to hunt through (every Unit). */
   searchable?: boolean;
+  /**
+   * Opens the same sheet from something else (a button) in place of the labelled field: the
+   * calculator's "Add another saving" on each saving (owner, 2026-12-03).
+   */
+  trigger?: (open: () => void) => ReactNode;
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -1112,13 +1135,27 @@ export function SelectField<T extends string>({
   const current = options.find((option) => option.value === value);
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = options.filter((option) => words.every((word) => option.label.toLocaleLowerCase().includes(word)));
+  const openSheet = () => {
+    // A text box left focused under the sheet takes the focus back when it closes, and
+    // the form scrolls to it: picking "What did it save?" jumped to Benefits above.
+    Keyboard.dismiss();
+    // Web: the sheet hands the focus back to this field when it closes, and the browser
+    // scrolls it into view. "What did it save?" sits below the saving just added, so the
+    // form jumped down to "Add another saving". Let go of it first; the form stays put.
+    (globalThis as { document?: { activeElement?: { blur?(): void } | null } }).document?.activeElement?.blur?.();
+    setOpen(true);
+  };
   return (
     <View style={styles.field}>
+      {trigger ? (
+        trigger(openSheet)
+      ) : (
+      <>
       <Label>{label}</Label>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${current?.label ?? placeholder}. Tap to change.`}
-        onPress={() => setOpen(true)}
+        onPress={openSheet}
         style={[styles.input, styles.select]}
       >
         <View style={styles.selectText}>
@@ -1129,6 +1166,8 @@ export function SelectField<T extends string>({
         </View>
         <Text style={styles.selectCaret}>▾</Text>
       </Pressable>
+      </>
+      )}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)} statusBarTranslucent>
         <Pressable style={styles.scrim} onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel="Close" />
         <View
@@ -1292,6 +1331,66 @@ export function NoticeDialog({
             <Text style={styles.noticeText}>{message}</Text>
             <View style={styles.dialogActions}>
               <Button title={actionLabel} onPress={onClose} />
+            </View>
+          </View>
+        </Magnet>
+      </View>
+    </Modal>
+  );
+}
+
+/**
+ * `NoticeDialog` with a choice: a question that must be answered before going on, such as
+ * R-92's "sign out of the other phone?". The way out is always there and changes nothing.
+ */
+export function ChoiceDialog({
+  visible,
+  title,
+  message,
+  confirmLabel,
+  cancelLabel,
+  busy,
+  error,
+  confirmDisabled,
+  children,
+  onConfirm,
+  onCancel,
+}: {
+  visible: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  busy?: boolean;
+  error?: string | null;
+  /** The confirm button waits on a choice made in `children`. */
+  confirmDisabled?: boolean;
+  /** A choice to make before confirming, e.g. a list of `CheckRow`s, shown under the message. */
+  children?: ReactNode;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const styles = useStyles();
+  const cancel = busy ? () => undefined : onCancel;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={cancel} statusBarTranslucent>
+      <Pressable style={styles.scrim} onPress={cancel} accessibilityRole="button" accessibilityLabel={cancelLabel} />
+      <View style={styles.dialogShell} pointerEvents="box-none">
+        <Magnet>
+          <View style={styles.dialog} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+            <Text style={styles.h2} accessibilityRole="header">
+              {title}
+            </Text>
+            <Text style={styles.noticeText}>{message}</Text>
+            {children}
+            <ErrorBanner message={error ?? null} />
+            <View style={styles.confirmRow}>
+              <View style={styles.confirmItem}>
+                <Button title={cancelLabel} variant="secondary" disabled={busy} onPress={onCancel} />
+              </View>
+              <View style={styles.confirmItem}>
+                <Button title={confirmLabel} busy={busy} disabled={confirmDisabled} onPress={onConfirm} />
+              </View>
             </View>
           </View>
         </Magnet>
@@ -1578,6 +1677,9 @@ const useStyles = createThemedStyles((theme) => ({
     backgroundColor: theme.color.surface,
   },
   revealPressed: { backgroundColor: theme.color.chip },
+  // Room on the right for `trailingIcon`, which sits over the box's right end.
+  inputWithIcon: { paddingRight: 44 },
+  trailingIcon: { position: 'absolute', top: 0, bottom: 0, right: 12, justifyContent: 'center' },
   revealText: {
     fontFamily: theme.family.semibold,
     fontSize: 13,

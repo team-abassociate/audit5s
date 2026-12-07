@@ -14,7 +14,7 @@ import type { SqliteExecutor } from './local-database';
 export async function openExpoExecutor(
   name = 'audit5s.db',
 ): Promise<SqliteExecutor & { close(): Promise<void> }> {
-  const database = await openWithRetry(name);
+  const database = await openOneAtATime(name);
 
   return {
     async exec(sql) {
@@ -28,7 +28,15 @@ export async function openExpoExecutor(
       return rows.map((row) => Object.values(row));
     },
     async run(sql, params) {
-      await database.runAsync(sql, params as never[]);
+      // Not `runAsync`: on the web its cleanup throws too, and that replaces SQLite's own error.
+      const statement = await database.prepareAsync(sql);
+      try {
+        await statement.executeAsync(params as never[]);
+      } catch (caught) {
+        await statement.finalizeAsync().catch(() => undefined);
+        throw caught;
+      }
+      await statement.finalizeAsync();
     },
     async userVersion() {
       const row = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -43,6 +51,20 @@ export async function openExpoExecutor(
       await database.closeAsync();
     },
   };
+}
+
+/**
+ * Never two opens in flight. expo-sqlite's web worker loads SQLite on its first message without
+ * guarding the load, so a second message during it loads a second copy, and the file pool ends up
+ * serving the other copy: every file name reads as blank and nothing can be saved. A return visit
+ * does exactly this on a slow phone: the signed-out file is still opening when the saved login
+ * asks for the person's own.
+ */
+let lastOpen: Promise<unknown> = Promise.resolve();
+function openOneAtATime(name: string): Promise<SQLite.SQLiteDatabase> {
+  const opening = lastOpen.then(() => openWithRetry(name));
+  lastOpen = opening.catch(() => undefined);
+  return opening;
 }
 
 /**

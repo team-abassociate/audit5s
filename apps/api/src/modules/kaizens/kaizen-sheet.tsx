@@ -9,23 +9,26 @@ import {
   type KaizenStatus,
   type KaizenWaste,
 } from '@audit5s/contracts';
-import { formatDate, formatRupees, zoneDisplayLabel } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { sanitizeFileName } from '../reports/report-file-name';
-import { REPORT_LOGO } from '../reports/templates/logo';
 
 /**
  * The Kaizen Sheet as a PDF, in the `report-theme/kaizen-a3-template.html` design (owner,
  * 2026-10-11; no Excel, 2026-10-07). Rendered by `worker-report`'s Chromium like the 5S
  * reports, and like them with no network: the fonts are embedded, photos arrive as data URIs.
  *
- * The template's slots the Kaizen form does not collect (before/after notes, the deployment
- * plan, checked-by) print empty, to be filled by hand, as the template intends.
+ * The template's slots the Kaizen form does not collect (before/after notes,
+ * checked-by) print empty, to be filled by hand, as the template intends. The horizontal-
+ * deployment box is left off the sheet (owner, 2026-11-22).
  */
 
 /** `apps/api/assets`, from `src/modules/kaizens` under vitest and `dist/modules/kaizens` built. */
 const ASSETS = resolve(__dirname, '..', '..', '..', 'assets');
 
 let styles: string | null = null;
+
+/** The AB Associates mark without its wordmark, on a transparent background (owner, 2026-12-04). */
+const MARK = `data:image/png;base64,${readFileSync(resolve(ASSETS, 'ab-mark.png')).toString('base64')}`;
 
 /** The theme plus its fonts, read once per process. */
 function sheetStyles(): string {
@@ -79,12 +82,12 @@ function sheetDate(kaizen: Pick<KaizenDetail, 'implementedOn' | 'createdAt'>): s
   return formatDate(kaizen.implementedOn ?? kaizen.createdAt);
 }
 
-/** `{Unit} - Zone {n} {Zone name} - {date}.pdf` (owner, 2026-10-07). */
+/** `{Unit} - Zone {n} {Zone name} - {date}.pdf` (owner, 2026-10-07); the department with no Zone (R-88). */
 export function kaizenSheetFileName(
-  kaizen: Pick<KaizenDetail, 'unitName' | 'zoneCode' | 'zoneName' | 'implementedOn' | 'createdAt'>,
+  kaizen: Pick<KaizenDetail, 'unitName' | 'zoneCode' | 'zoneName' | 'department' | 'implementedOn' | 'createdAt'>,
 ): string {
-  const zone = zoneDisplayLabel(kaizen.zoneCode, kaizen.zoneName).replace(' — ', ' ');
-  return `${sanitizeFileName([kaizen.unitName, zone, sheetDate(kaizen)].join(' - '), 'kaizen')}.pdf`;
+  const place = kaizenPlace(kaizen).replace(' — ', ' ');
+  return `${sanitizeFileName([kaizen.unitName, place, sheetDate(kaizen)].filter(Boolean).join(' - '), 'kaizen')}.pdf`;
 }
 
 export function renderKaizenSheetHtml(kaizen: KaizenDetail, photos: KaizenSheetPhotos): string {
@@ -105,22 +108,22 @@ export function renderKaizenSheetHtml(kaizen: KaizenDetail, photos: KaizenSheetP
 
 function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenSheetPhotos }) {
   const approval = [...kaizen.reviews].reverse().find((review) => review.decision === 'APPROVED');
+  const monthlySaving = kaizen.annualSaving === null ? null : Math.round(kaizen.annualSaving / 12);
   return (
     <div className="kz-page">
       <header className="kz-header">
-        <div className="kz-logo"><img src={REPORT_LOGO} alt="AB Associates" /></div>
+        {/* ponytail: the client's name, until a Unit can hold a logo; the logo goes in this slot. */}
+        <div className="kz-client">{kaizen.unitName}</div>
         <div className="kz-titleblock">
-          <div className="kz-kicker">
-            CONTINUOUS IMPROVEMENT · {kaizen.unitName.toUpperCase()} · {zoneDisplayLabel(kaizen.zoneCode, kaizen.zoneName).toUpperCase()}
-          </div>
           <h1 className="kz-title">KAIZEN SHEET</h1>
         </div>
         <div className="kz-meta">
           <Meta label="Kaizen No." value={kaizen.kaizenNo} />
-          <Meta label="Date" value={sheetDate(kaizen)} />
+          <Meta label="Department" value={kaizen.departmentLabel} />
           <Meta label="Machine" value={kaizen.machine} />
           <Meta label="Line / Area" value={kaizen.lineArea} />
         </div>
+        <div className="kz-logo"><img src={MARK} alt="AB Associates" /></div>
       </header>
 
       <div className="kz-team">
@@ -140,8 +143,12 @@ function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenS
           <div className="kz-value"><Text value={kaizen.theme} /></div>
         </div>
         <div className="kz-callout green">
-          <div className="kz-label">Target &amp; target date</div>
+          <div className="kz-label">Target</div>
           <div className="kz-value"><Text value={kaizen.target} /></div>
+        </div>
+        <div className="kz-callout green kz-date">
+          <div className="kz-label">Implementation date</div>
+          <div className="kz-value"><Text value={kaizen.implementedOn && formatDate(kaizen.implementedOn)} /></div>
         </div>
       </div>
 
@@ -155,6 +162,29 @@ function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenS
             <div className="kz-h">Analysis <span className="kz-tag">7 QC TOOLS</span></div>
             <Text value={kaizen.analysis7qc} />
           </section>
+          <div className="kz-side">
+            <div className="kz-list">
+              <div className="kz-label">Waste attacked</div>
+              {KAIZEN_WASTES.map((waste) => (
+                <span key={waste} className={kaizen.wastes.includes(waste) ? 'kz-check on' : 'kz-check'}>
+                  {WASTE_LABELS[waste]}
+                </span>
+              ))}
+            </div>
+            <div className="kz-list">
+              <div className="kz-label">Impact · PQCDSM</div>
+              {KAIZEN_PARAMETERS.map((parameter) => {
+                const on = kaizen.parameters.includes(parameter);
+                return (
+                  <span key={parameter} className={on ? 'kz-imp' : 'kz-imp off'}>
+                    <span>{PARAMETER_LABELS[parameter]}</span>
+                    {/* Cost improves by going down. */}
+                    <b>{on ? (parameter === 'COST' ? '▼' : '▲') : '–'}</b>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
           <section className="kz-box amber">
             <div className="kz-h">Root Cause <span className="kz-tag">4M</span></div>
             <Text value={kaizen.rootCause4m} />
@@ -174,41 +204,7 @@ function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenS
           <div className="kz-ba">
             <Photo side="before" title="Before Counter Measure" src={photos.before} />
             <Photo side="after" title="After Counter Measure" src={photos.after} />
-            <div className="kz-side">
-              <div className="kz-list">
-                <div className="kz-label">Waste attacked</div>
-                {KAIZEN_WASTES.map((waste) => (
-                  <span key={waste} className={kaizen.wastes.includes(waste) ? 'kz-check on' : 'kz-check'}>
-                    {WASTE_LABELS[waste]}
-                  </span>
-                ))}
-              </div>
-              <div className="kz-list">
-                <div className="kz-label">Impact · PQCDSM</div>
-                {KAIZEN_PARAMETERS.map((parameter) => {
-                  const on = kaizen.parameters.includes(parameter);
-                  return (
-                    <span key={parameter} className={on ? 'kz-imp' : 'kz-imp off'}>
-                      <span>{PARAMETER_LABELS[parameter]}</span>
-                      {/* Cost improves by going down. */}
-                      <b>{on ? (parameter === 'COST' ? '▼' : '▲') : '–'}</b>
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
           </div>
-
-          <section className="kz-box purple kz-hz">
-            <div className="kz-hz-text">
-              <div className="kz-h">Scope &amp; plan for horizontal deployment</div>
-              <div />
-            </div>
-            <div className="kz-pills">
-              <span className={kaizen.horizontalDeployment === true ? 'kz-pill on' : 'kz-pill'}>YES</span>
-              <span className={kaizen.horizontalDeployment === false ? 'kz-pill on' : 'kz-pill'}>NO</span>
-            </div>
-          </section>
 
           <section className="kz-box green">
             <div className="kz-h">Benefits / Results After Implementation</div>
@@ -218,22 +214,46 @@ function KaizenSheet({ kaizen, photos }: { kaizen: KaizenDetail; photos: KaizenS
                 value={compactRupees(kaizen.annualSaving)}
                 note={kaizen.annualSaving === null ? 'estimated' : `${formatRupees(kaizen.annualSaving)} a year`}
               />
-              <Metric label="Wastes" value={`${kaizen.wastes.length}/${KAIZEN_WASTES.length}`} note="wastes attacked" />
               <Metric
-                label="PQCDSM"
-                value={`${kaizen.parameters.length}/${KAIZEN_PARAMETERS.length}`}
-                note="parameters improved"
+                label="Monthly saving"
+                value={compactRupees(monthlySaving)}
+                note={monthlySaving === null ? 'estimated' : `${formatRupees(monthlySaving)} a month`}
               />
               <Metric
                 label="Cost to implement"
                 value={compactRupees(kaizen.implementationCost)}
                 note={costNote(kaizen.implementationCost)}
               />
+              <div className="kz-summary"><Text value={kaizen.benefits} /></div>
             </div>
-            <div className="kz-summary"><Text value={kaizen.benefits} /></div>
+            {kaizen.annualSaving !== null ? (
+              // The cost to implement is paid once (owner, 2026-11-30): it comes off the first year only.
+              <div className="kz-years">
+                <div>
+                  <span className="kz-label">Saving in the first year</span>
+                  <b>{formatRupees(firstYearSaving(kaizen.annualSaving, kaizen.implementationCost))}</b>
+                  <i>
+                    = annual saving {formatRupees(kaizen.annualSaving)} − cost of implementation{' '}
+                    {formatRupees(kaizen.implementationCost ?? 0)}
+                  </i>
+                </div>
+                <div>
+                  <span className="kz-label">Saving from the second year on</span>
+                  <b>{formatRupees(kaizen.annualSaving)} a year</b>
+                  <i>= annual saving; the cost of implementation is a one-time cost</i>
+                </div>
+              </div>
+            ) : null}
           </section>
         </div>
       </main>
+
+      {kaizen.savingCalc ? (
+        <section className="kz-box green kz-working">
+          <div className="kz-label">How the saving was worked out</div>
+          <span>{kaizen.savingCalc.working}</span>
+        </section>
+      ) : null}
 
       <footer className="kz-footer">
         <div className="kz-signs">

@@ -45,14 +45,16 @@ const CLEAR_SUBMITTED = { submitted: undefined, resubmitted: undefined };
  * one yellow slip only when a review is waiting, the queue, then Top 3 approved by saving.
  */
 export default function KaizenOverview() {
-  const { can } = useSession();
-  return can('kaizen', 'create') ? <LeaderOverview /> : <CoordinatorOverview />;
+  const { can, scope } = useSession();
+  // R-95: a Consultant who records Kaizens keeps the reader's overview of their Units.
+  const leader = can('kaizen', 'create') && !can('kaizen', 'review') && scope?.role !== 'CONSULTANT';
+  return leader ? <LeaderOverview /> : <CoordinatorOverview />;
 }
 
 function CoordinatorOverview() {
   const styles = useStyles();
   const router = useRouter();
-  const { can } = useSession();
+  const { can, scope } = useSession();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
   const [period, setPeriod] = useState<KaizenDashboardPeriod>('overall');
@@ -89,7 +91,7 @@ function CoordinatorOverview() {
   const open = (kaizen: Kaizen) => router.push({ pathname: '/kaizen/[kaizenId]', params: { kaizenId: kaizen.id } });
   const cards = (items: readonly Kaizen[]) =>
     items.map((kaizen) => (
-      <KaizenCard key={kaizen.id} kaizen={cardFromServer(kaizen)} author={`${kaizen.authorName} · ${kaizen.zoneCode}`} onPress={() => open(kaizen)} />
+      <KaizenCard key={kaizen.id} kaizen={cardFromServer(kaizen)} author={[kaizen.authorName, kaizen.zoneCode ?? kaizen.department].filter(Boolean).join(' · ')} onPress={() => open(kaizen)} />
     ));
 
   return (
@@ -107,6 +109,22 @@ function CoordinatorOverview() {
         }
       >
         <ErrorBanner message={queries.some((query) => query.isError) ? t.needsConnection : null} />
+        {/* R-85: set up a Unit or a person without leaving Kaizen. */}
+        {scope?.role === 'SUPER_ADMIN' ? (
+          <View style={styles.setup}>
+            <View style={styles.setupButton}>
+              <Button title={t.newUnit} icon="add" variant="secondary" onPress={() => router.push('/manage/new-unit')} />
+            </View>
+            <View style={styles.setupButton}>
+              <Button
+                title={t.newPerson}
+                icon="person-add"
+                variant="secondary"
+                onPress={() => router.push({ pathname: '/manage/new-person', params: { kaizen: '1' } })}
+              />
+            </View>
+          </View>
+        ) : null}
         {dashboard.data ? <KpiCard kpi={dashboard.data.kpi} period={period} onPeriod={setPeriod} /> : null}
         {/* The one slip: what a review just did, or else that a review waits on this person. */}
         {reviewed.reviewedNo && reviewed.reviewedDecision ? (
@@ -268,6 +286,8 @@ function KpiTile({ label, value, context, band }: { label: string; value: number
 }
 
 const useStyles = createThemedStyles((theme) => ({
+  setup: { flexDirection: 'row', gap: theme.space.sm },
+  setupButton: { flex: 1 },
   content: { paddingBottom: theme.space.xl },
   action: { marginVertical: theme.space.md },
   tiles: { flexDirection: 'row', gap: theme.space.sm },

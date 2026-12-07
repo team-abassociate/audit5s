@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { KAIZEN_MAX_REOPENS } from '@audit5s/contracts';
 import type { Kaizen, KaizenDetail, KaizenExport, KaizenFields, KaizenPhotoKind, KaizenReviewDecision, KaizenStatus, Page } from '@audit5s/contracts';
-import { formatDate, formatRupees, zoneDisplayLabel } from '@audit5s/domain';
+import { firstYearSaving, formatDate, formatRupees, kaizenPlace } from '@audit5s/domain';
 import { KaizenPhotoViewer } from '../../components/kaizen-photo-viewer';
 import { Button, Card, CardHeader, ChoiceList, Chip, Data, ErrorBanner, Field, Hatch, Label, Muted, Screen, Slip, SlipText } from '../../components/ui';
 import { api, problemMessage } from '../../lib/api';
 import { haptic } from '../../lib/haptics';
-import { getLocalKaizen, sheetOf } from '../../lib/db/kaizen.repository';
+import { getLocalKaizen, refreshLocalKaizens, sheetOf } from '../../lib/db/kaizen.repository';
 import { useLocalDatabase } from '../../lib/db/provider';
 import { DECISION_TONE, KAIZEN_STATUS_ICON, KAIZEN_STATUS_TONE, KAIZEN_STRINGS, type KaizenTextField } from '../../lib/kaizen-strings';
 import { useLanguage } from '../../lib/language-provider';
@@ -23,7 +24,8 @@ import { createThemedStyles } from '../../lib/theme';
  * online it is joined by `GET /kaizens/{id}` for the photos' view URLs and the whole review
  * history. A Coordinator's is the server's alone (they record nothing offline, R-24).
  *
- * Below the sheet: *Edit & resubmit* for the author of a Kaizen sent back, the Review section
+ * Below the sheet: *Edit & resubmit* for the author of a Kaizen sent back, *Edit Kaizen* for
+ * the author of one awaiting review or approved (R-94: twice at most, online), the Review section
  * for a Coordinator on a SUBMITTED one (a reason required to send back or reject), and the
  * Kaizen Sheet PDF for anyone online.
  */
@@ -54,7 +56,7 @@ export default function KaizenDetailScreen() {
     reviewedLeft?: string;
   }>();
   const database = useLocalDatabase();
-  const { can } = useSession();
+  const { can, user } = useSession();
   const { language } = useLanguage();
   const t = KAIZEN_STRINGS[language];
 
@@ -99,6 +101,19 @@ export default function KaizenDetailScreen() {
     },
   });
 
+  // R-94: the author takes it back to DRAFT on the server, the phone's copy follows, and the
+  // form opens. Online only: the server counts the reopens.
+  const reopen = useMutation({
+    mutationFn: () => api.post<KaizenDetail>(`/kaizens/${encodeURIComponent(kaizenId)}/reopen`),
+    onSuccess: async (detail) => {
+      await refreshLocalKaizens(database, [detail]);
+      queryClient.setQueryData(['kaizen', kaizenId], detail);
+      void queryClient.invalidateQueries({ queryKey: ['local'] });
+      void queryClient.invalidateQueries({ queryKey: ['kaizens'] });
+      router.push({ pathname: '/kaizen/edit/[kaizenId]', params: { kaizenId } });
+    },
+  });
+
   // §4.6: queued, then polled until READY; the file opens from its short-lived URL.
   const exportPdf = useMutation({
     mutationFn: async () => {
@@ -139,7 +154,8 @@ export default function KaizenDetailScreen() {
       </View>
     ) : null;
   const reviews = online.data?.reviews.filter((entry) => entry.comment) ?? [];
-  const reviewing = can('kaizen', 'review') && view.status === 'SUBMITTED' && online.data !== undefined;
+  // The server's status: a Coordinator's own, not yet synced, reads SUBMITTED only on this phone.
+  const reviewing = can('kaizen', 'review') && view.status === 'SUBMITTED' && online.data?.status === 'SUBMITTED';
   const needsReason = decision === 'SENT_BACK' || decision === 'REJECTED';
 
   return (
@@ -171,6 +187,29 @@ export default function KaizenDetailScreen() {
           />
         ) : null}
 
+        {/* The author's own, whether or not this phone holds it (another phone, /field in a
+            browser): the reopen stores it here before the form opens (owner, 2026-12-03). */}
+        {online.data?.authorUserId === user?.id &&
+        (online.data?.status === 'SUBMITTED' || online.data?.status === 'APPROVED') &&
+        view.status === online.data.status ? (
+          online.data.reopenCount < KAIZEN_MAX_REOPENS ? (
+            <View style={styles.reopen}>
+              <ErrorBanner message={problemMessage(reopen.error)} />
+              <Button
+                testID="kaizen-reopen"
+                title={t.reopen(KAIZEN_MAX_REOPENS - online.data.reopenCount)}
+                variant="secondary"
+                icon="edit"
+                busy={reopen.isPending}
+                onPress={() => reopen.mutate()}
+              />
+              <Muted>{online.data.status === 'APPROVED' ? t.reopenApprovedHint : t.reopenHint}</Muted>
+            </View>
+          ) : (
+            <Muted>{t.reopenUsed}</Muted>
+          )
+        ) : null}
+
         <Card>
           <View style={styles.head}>
             <Chip tone={KAIZEN_STATUS_TONE[view.status]} icon={KAIZEN_STATUS_ICON[view.status]}>{t.status[view.status]}</Chip>
@@ -184,10 +223,12 @@ export default function KaizenDetailScreen() {
             <PhotoBox label={t.after} open={t.openPhoto('AFTER')} none={t.none} photo={view.after} onOpen={() => setViewing('AFTER')} />
           </View>
 
+          {row('department', sheet.department)}
           {row('machine', [sheet.machine, sheet.lineArea].filter(Boolean).join(' · '))}
           {row('implementedOn', sheet.implementedOn ? formatDate(sheet.implementedOn) : null)}
           {row('teamMembers', sheet.teamMembers)}
           {row('target', sheet.target)}
+          {row('targetDate', sheet.targetDate ? formatDate(sheet.targetDate) : null)}
           {row('problem5w1h', sheet.problem5w1h)}
           {row('rootCause4m', sheet.rootCause4m)}
           {row('analysis7qc', sheet.analysis7qc)}
@@ -202,6 +243,10 @@ export default function KaizenDetailScreen() {
           {row('annualSaving', sheet.annualSaving ? formatRupees(sheet.annualSaving) : null)}
           {/* ₹0 is an answer: it cost nothing. */}
           {row('implementationCost', typeof sheet.implementationCost === 'number' ? formatRupees(sheet.implementationCost) : null)}
+          {/* The cost is paid once: it comes off the first year only. */}
+          {listRow(t.calc.firstYear, typeof sheet.annualSaving === 'number' ? `${formatRupees(firstYearSaving(sheet.annualSaving, sheet.implementationCost ?? null))} (${t.calc.firstYearHint})` : null)}
+          {listRow(t.calc.laterYears, typeof sheet.annualSaving === 'number' ? formatRupees(sheet.annualSaving) : null)}
+          {listRow(t.calc.working, sheet.savingCalc?.working ?? null)}
           {row('ideaBy', sheet.ideaBy)}
           {row('implementedBy', sheet.implementedBy)}
         </Card>
@@ -374,7 +419,7 @@ function sheetView(local: Awaited<ReturnType<typeof getLocalKaizen>>, online: Ka
       kaizenNo: local.kaizenNo,
       status: local.status,
       sheet: local.sheet,
-      zone: zoneDisplayLabel(local.zoneCode, local.zoneName),
+      zone: kaizenPlace({ zoneCode: local.zoneCode, zoneName: local.zoneName, department: local.sheet.department }),
       authorName: null,
       reviewComment: local.reviewComment,
       before: photo(local.before, online?.beforePhoto?.viewUrl),
@@ -387,7 +432,7 @@ function sheetView(local: Awaited<ReturnType<typeof getLocalKaizen>>, online: Ka
     kaizenNo: online.kaizenNo,
     status: online.status,
     sheet: sheetOf(online),
-    zone: zoneDisplayLabel(online.zoneCode, online.zoneName),
+    zone: kaizenPlace(online),
     authorName: online.authorName,
     reviewComment: online.latestReview?.comment ?? null,
     before: online.beforePhoto ? { uri: online.beforePhoto.viewUrl } : null,
@@ -423,6 +468,7 @@ function PhotoBox({ label, open, none, photo, onOpen }: { label: string; open: s
 }
 
 const useStyles = createThemedStyles((theme) => ({
+  reopen: { gap: theme.space.xs },
   content: { paddingBottom: theme.space.xl, gap: theme.space.md },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space.sm, marginBottom: theme.space.sm },
   theme: { fontFamily: theme.family.bold, fontSize: theme.font.heading, lineHeight: 24, color: theme.color.ink, marginBottom: theme.space.xs },

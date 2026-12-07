@@ -58,7 +58,12 @@ Where a resolution changes something in `ARCHITECTURE.md`, the affected section 
 | R-76 | The Gemba Board is retired; Ledger is the design system | Settled |
 | R-83 | A Zone's past audits are compared by the name they were taken under | Settled |
 | R-84 | Kaizen testing has a temporary staging beside production | Settled; temporary |
+| R-85 | A Super Admin records a Kaizen for any Unit, and sets up Units and people from Kaizen | Settled |
+| R-86 | A phone opening the portal goes to the field app, with a way back | Settled |
+| R-88 | A Kaizen has a Zone, a department or both; a Coordinator may record one; photos can be edited | Settled |
+
 | R-85 | Motion in admin-web, for exits and layout only | Settled |
+| R-91 | A Zone's summary photo may be added at the end, linked to no question | Settled |
 
 ---
 
@@ -3088,6 +3093,65 @@ the production VPS (`infra/staging`, `staging.leanstack.tech`), removed when tes
   the VPS stays under ~4 GB (STACK.md), stop staging rather than moving the report worker.
 - **No backups:** staging data is test data and can be wiped.
 
+## R-85 — A Super Admin records a Kaizen for any Unit, and sets up Units and people from Kaizen
+
+**Settled 2026-11-05 by the user.** R-18 already gave a Super Admin `kaizen:create`, but the portal's
+form offered only Zones the person leads, so they could not record one. On the portal:
+
+- **The form asks for the Unit, then the Zone.** Nothing is pre-selected, because a Kaizen keeps its
+  Zone. The Super Admin is the Kaizen's author, and it goes to that Unit's Coordinator as usual.
+- **Their Kaizen screens are the reviewer's, plus New Kaizen.** They see every Unit's Kaizens and the
+  analysis, not "My Kaizens" and a Zone Leader's overview.
+- **Units & zones and Users are on their Kaizen rail** (`/kaizen/units`, `/kaizen/users`), the same
+  pages as in 5S. A person added from the Kaizen rail is granted Kaizen (R-57). A person added
+  through a new Unit's form is not, and is granted it from Users.
+
+**On the phone (and `/field`)** the form asks the same. The server answers the Unit and Zone lists first and
+the phone's catalogue offline. Kaizen's Overview gains New Unit and New person, and that person is
+granted Kaizen. Tabs: Overview, New Kaizen, History, Kaizens, Analysis.
+
+Other roles are unchanged. The server is unchanged.
+
+## R-86 — A phone opening the portal goes to the field app, with a way back
+
+**Settled 2026-11-05 by the user.** The portal on a phone is a squeezed desk screen, with its menu in
+a sliding strip. A phone browser opening any portal page now goes to `/field`, whose tabs are at the
+bottom.
+
+- **Who:** browsers that call themselves mobile ("Mobi"). Computers and tablets stay on the website.
+- **Links that stay:** `/ca/…` and `/reset-password`, which people receive and open on a phone.
+- **The way back:** "Use the website" on `/field`'s sign-in and Profile. It holds for that browser
+  tab, so the next visit starts in the app again. The installed app does not show it.
+
+## R-88 — A Kaizen has a Zone, a department or both; a Coordinator may record one; photos can be edited
+
+**Settled 2026-11-06 by the owner.** A Kaizen is not bound to a Zone: anyone in the Unit may make
+one. **Changes R-48(b), (e), (i) and R-85's "a Kaizen keeps its Zone".** (R-87 is taken on the
+`feat/nc-reminder` branch, and its migration 0066, so this is 0067.)
+
+- **Either or both.** The form asks for a Zone from a dropdown, a typed department, or both. One is
+  required to submit (`zoneOrDepartment`, `missingKaizenFields`, and the `kaizen_submitted_is_complete`
+  CHECK). A draft may have neither yet. The dropdown lists every active Zone of the Unit, with
+  nothing pre-selected.
+- **Kaizen's Unit is fixed; its Zone is not.** The Zone may change or clear while the Kaizen is
+  DRAFT or SENT_BACK. The number follows it and keeps its running count: `KZ-Z07-012`, or `KZ-012`
+  with no Zone.
+- **Department in reports** is the typed department, else the Zone's `department_hint`
+  (`departmentLabel`); a Kaizen with no Zone groups under "No zone" in the zone-wise table.
+- **Who records one:** a Zone Leader holding Kaizen, whether or not they lead a Zone, and a
+  Coordinator holding Kaizen.
+- **No one reviews a Coordinator's own Kaizen** (owner): it is approved on submit, in the same
+  transaction, by the same review row, audit entry and transition as any approval. So its status,
+  counts and 30/60/90-day checks work as for any other. A Super Admin's still goes to the Coordinator.
+- **Photos can be cropped, rotated and highlighted** on the phone and `/field`, after the camera or
+  the gallery, or later from "Edit photo". There is one more dependency, `jpeg-js`, and no native
+  change, so it ships by OTA. A highlighted photo is saved at 1280 px on the long edge rather than
+  1920, because JavaScript paints the marks. The portal's photo upload is unchanged. The device
+  keeps each edited photo's original and its steps (`kaizen_photo_edit`, local v17, never sent), so
+  a later "Edit photo" can undo earlier marks, crops and turns. It reopens on the whole photo, with
+  the saved crop as a box to adjust or undo. A photo edited before v17 opens flattened, as it has no
+  original. An Erase tool removes any one mark, whichever order it was made in.
+
 ## R-85 — Motion in admin-web, for exits and layout only
 
 **Settled 2026-11-09; owner approved.** admin-web uses Motion (`motion@14.10.1`, `motion/react`)
@@ -3109,3 +3173,177 @@ siblings into the gap. Plan: [`plans/006-motion-library.md`](plans/006-motion-li
   drive it (table in the plan). The side panel keeps its CSS exit.
 - **field-mobile keeps Reanimated.** Motion is web only.
 
+
+## R-86 — Any number of questions per S, and a Safety section after 5S
+
+**Settled 2026-11-16; owner's ruling.** Supersedes CQ-1's five-by-ten shape (A1).
+
+- **No count is required.** A checklist may hold any number of questions in each S, including
+  none; the import, the publish check and the database refuse only an empty version or a `Sr.`
+  sequence with gaps. A missing 1S–5S header is a warning, not an error. The editor adds and
+  removes questions per section; a blank checklist starts with five per section.
+- **Safety follows 5S** as a sixth section (`SAFETY`, migration 0066). It is read from the
+  workbook's `6S – SAFETY` block, and the `6S AUDIT CHECK SHEET` title is accepted beside `5S`.
+  The app never calls it "6S": it is labelled Safety.
+- **Safety is scored like any S** and counts toward the Zone and audit totals, as the workbook's
+  "Max score = 60" does.
+- **Safety appears only where it was asked.** A Zone whose checklist had no Safety questions
+  has no Safety row, so audits taken before this ruling, and their reports, are unchanged.
+- **Published versions are untouched.** New questions arrive as new versions through the import
+  (`New 6S_audit_checklist_30_questions_revised.xlsx`: eleven departments, 5 per S + 5 Safety).
+
+## R-89 — A Super Admin can hide a department checklist
+
+**Proposed 2026-11-23; awaiting the owner's go before `main`.** A Super Admin shows or hides
+each department checklist (a `checklist_template`) from the Checklists page. It uses the
+template's existing `is_active` flag and `PATCH /checklist-templates/:id`
+(`checklist_template:update`, Super Admin only, audit-logged); no migration, no new endpoint.
+
+- **The server hides it.** For anyone but a Super Admin, a hidden department is left out of
+  `GET /checklist-templates`, `GET /checklist-templates/:id` (404), `GET /checklist-versions`
+  and the sync catalogue, so it is gone from their Checklists page, every checklist picker and
+  their phone. A Super Admin still sees it on the Checklists page, marked Hidden, to show it
+  again — and nowhere else: it is off a Super Admin's sync catalogue (phone and the portal's
+  audit screens) too, and no portal picker (a new Unit's checklists, a Zone's default, a new
+  checklist's "Start from") offers it. A Zone already defaulting to it keeps that choice.
+- **Audit records keep their questions.** `GET /checklist-versions/:id` still answers someone
+  who can see an audit that used that version; nothing else of the department is shown to them.
+- **Not while it is in use.** Hiding is refused (409 `RESOURCE_IN_USE`) while an audit that is
+  not yet completed or cancelled uses it, because the phone drops a hidden department's
+  questions at its next sync. An audit started offline and not yet synced cannot be seen by
+  this check.
+- **Showing it again** returns it to everyone at their next load or sync. Nothing is deleted (D8).
+
+## R-90 — A Kaizen's target date is picked from a calendar
+
+**Proposed 2026-11-24; awaiting the owner's go before `main`.** The sheet's one free-text box
+"Target & target date" becomes two, both optional: **Target** (text, as before) and **Target
+date**, picked from a calendar on the web and the phone. Every Kaizen date box shows a
+calendar symbol.
+
+- **Its own column.** `kaizen.target_date date` (0069), `targetDate` in the contract
+  (`YYYY-MM-DD`, as `implementedOn`). Additive: the previous release runs unchanged on it.
+- **Old Kaizens keep their text.** A date already typed into `target` stays there; nothing is
+  parsed out of it.
+- **A target date may be in the future**, unlike the day of implementation. It is never
+  required to submit.
+- **Printed and exported.** The sheet prints the target followed by "by <date>"; the
+  register export has a Target date column.
+
+## R-91 — A Zone's summary photo may be added at the end, linked to no question
+
+**Ruled 2026-11-25 by the owner.** *"When I click on good summary photo or bad summary photo, I
+should get the option of adding the photo with a remark over there, and this would not be linked
+to any particular questions ... Another option ... a drop down of all those questions which were
+marked as for 2 marks ... make it applicable for the non-confirmatory photos as well."* Widens
+§5.6 and E-1; R-81's review flow is unchanged.
+
+- **Two ways in, from each summary slot** on the phone's last page while the audit is open:
+  **an individual photo** (camera or gallery, with a remark box in the sheet; the remark is required, and the preview will not close on an empty one),
+  or **from a question**: a dropdown of the questions marked 2 (Good) or 1 or 0
+  (Nonconformity), the E-1 rule. Use one of that question's photographs, or add one to it.
+  Either replaces the photo in the slot; a replaced photo of its own is deleted. Choosing *Use
+  as the summary photo* in a photo's preview now replaces the slot's photo too, rather than
+  refusing until the other is unflagged.
+- **`SUMMARY_PHOTO`** (contracts, migration 0070) is the photo of its own: a Zone, no question,
+  and the auditor's classification (the slot), GOOD or NONCONFORMITY only, by a CHECK.
+- **It raises no corrective action** (owner, same day): `materialize` and R-62's late raise read
+  question and walk-by photos only. It is not a finding, so the Zone report prints a Nonconformity
+  one under its own heading (*Nonconformity summary photo*, `summaryNonconformities`), not among
+  the nonconformities, and a Good one with the Good evidence, captioned *Summary photo*. The
+  summary report's flagged photographs take it like any other.
+- **It is not one of the Zone's 25 photos.** A slot holds one, so a Zone has at most two.
+- **Reviewing a finished audit** (R-81) still picks from existing photos in the preview; the
+  sheet is not offered there, because a correction can reach the server before the photo it
+  flags. The web panel shows the photo and lets its auditor delete or unpick it (R-81).
+
+## R-92 — An open audit follows its auditor's account to another device
+
+**Settled 2026-11-26 by the product owner. Refines D7, R-18(c) and R-51.** An audit left open on
+one device (a phone or a browser) could not be continued on another, for every role. The owner:
+"the audit should be linked to the account and not to the device". D7 still holds: one device
+writes to an open audit at a time. What changes is that the auditor can move it. This is a
+hand-over, not concurrent editing (STACK.md §8), so the outbox design is unchanged.
+
+- **`POST /audits/{id}/take-over`** moves the lock to the calling device and changes nothing
+  else. It needs `audit:resume`, works only for the auditor's own IN_PROGRESS or PAUSED audit,
+  is idempotent, and writes `audit.device_taken_over` with the old and new device. It returns
+  the `AuditDetail`.
+- **Super Admin and Coordinator** move their audit straight across.
+- **Consultant and Zone Leader** must first sign out of the device holding it
+  (`POST /devices/{id}/revoke`, which for them signs only themselves off that device). Until
+  then the move is refused `409 DEVICE_STILL_SIGNED_IN`. The roles are
+  `TAKE_OVER_WITHOUT_SIGN_OUT_ROLES` in `packages/contracts`.
+- **The field app** asks the server for the auditor's open audits held elsewhere and shows them
+  on the Overview. A Consultant or Zone Leader still signed in on that device gets a pop-up after
+  sign-in: "Sign out and continue here". With more than one audit held elsewhere, the auditor
+  ticks which ones come here (none is ticked to begin with) and the rest stay on their device;
+  only devices holding a ticked audit are signed out (owner, 2026-11-27). Signing out leaves
+  that device's other audits locked to it, and its unsynced work is never wiped (§9.7), so they
+  carry on there after signing back in. The audit, its answers and its photos are then written
+  into SQLite as `SYNCED` and it resumes at its cursor. A local copy of an audit that has moved
+  away is no longer offered for Resume.
+- **The admin web** offers the same on `/conduct`: "Continue here", or "Sign out of that device
+  and continue here".
+- **What does not come across** is whatever the old device never uploaded. If it pushes later,
+  the server quarantines it as `DEVICE_NOT_OWNER` (§9.5), so it is held for review rather than
+  applied or lost. Both dialogs say so.
+- **Unchanged:** a Super Admin's `release-device` for someone else's audit, the paused-lock
+  grace sweep, and revoking a device leaving its audits' locks alone.
+
+## R-93 — The cost to implement comes off the first year's saving only
+
+**Settled 2026-11-30; owner.** The savings calculator took a "one-time investment" inside each
+saving line, so it sat below that line's inputs and the first-year figure was buried in each
+line's working. Now:
+
+- **A cost in each saving, before its working.** Every saving type ends its inputs with an
+  optional "Cost of implementation" (blank is ₹0), shown below the inputs and above the working
+  and "Remove this saving", so it is typed before the saving is worked out. The sheet's cost to
+  implement is the sum across savings. (A single box above "Use" was tried first, the same day,
+  and read as an afterthought; a calculation kept then opens with that cost on its first saving.)
+- **First year = annual saving − cost of implementation; second year on = the annual saving.**
+  The calculator, its working, the web and phone forms, the Kaizen view and the A3 sheet all say
+  so in those words. The cost is a one-time cost. The first year can be negative.
+- **Stored as before.** `annual_saving` stays the yearly saving (second year on) and
+  `implementation_cost` the cost. The first year is worked out from the two (`firstYearSaving` in
+  `packages/domain`), so nothing in the database or the contract changes.
+
+## R-94 — The author may take a submitted or approved Kaizen back to edit it, twice
+
+**Settled 2026-11-30; owner.** An operator who downloads the Kaizen Sheet PDF after submitting
+and spots a mistake should not have to wait for the Coordinator to send it back, nor fill a new
+Kaizen. So:
+
+- **"Edit Kaizen (2 edits left)"** on the phone and the web, for the author of a Kaizen that
+  **awaits review (SUBMITTED) or is APPROVED**. It takes the Kaizen back to DRAFT (`POST
+  /kaizens/{id}/reopen`, online only); they edit it and submit again as usual.
+- **An approved one is reviewed again.** Its earlier approval stays in its review history, but
+  it no longer counts as approved until the Coordinator approves it again; its approval date,
+  and so its 30/60/90-day checks, then count from the new approval (checks already recorded
+  stay). A Coordinator's own is approved again on resubmitting, as on the first submit (R-88).
+- **At most twice in all** (`KAIZEN_MAX_REOPENS`). The server, the database trigger and a CHECK
+  on `reopen_count` (0071) all hold the cap; each reopen is written to `audit_log` as
+  `kaizen.reopened`.
+- **Not once rejected**: REJECTED stays final. A sent-back one is already editable.
+- **Filed is filed.** A reopened Kaizen keeps its number and first submission date, drops out
+  of the Coordinator's queue and the approved counts until resubmitted (its resubmission says
+  so), and cannot be deleted as a draft can.
+- The author's UPDATE policy reaches their SUBMITTED and APPROVED rows (0071, 0072); the trigger
+  is what keeps the sheet frozen there, allowing only the move to DRAFT with the count up by one.
+
+## R-95 — A Consultant granted Kaizen may record one
+
+**Settled 2026-12-01; owner.** R-57 already let a Super Admin grant Kaizen to a Consultant, but
+the role could only read Kaizens. Now:
+
+- **A Consultant who holds Kaizen files one in a Unit they serve** (`kaizen:create` under
+  `assigned_units`: the Units of their current audit assignments, the same reach they have for
+  audits and for reading Kaizens). They pick the Unit; the Unit's Coordinator reviews it, as a
+  Zone Leader's. They edit, submit, resubmit and reopen (R-94) their own, as any author.
+- **Who grants it is unchanged (R-57):** a Super Admin gives or removes Kaizen for Coordinators,
+  Consultants and Zone Leaders; a Coordinator ("admin") only for the Zone Leaders of their Unit.
+- **Their screens stay a reader's**, plus New Kaizen: Overview, Kaizens and Analysis of their
+  Units, not a Zone Leader's "My Kaizens".
+- 0073 widens only the insert policy; update, photo and reopen policies follow the author, and
+  0052's RESTRICTIVE policies still require the grant.

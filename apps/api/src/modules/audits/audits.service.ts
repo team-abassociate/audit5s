@@ -18,8 +18,10 @@ import type {
   ResumeAuditRequest,
   RestartAuditRequest,
   StartAuditRequest,
+  TakeOverAuditRequest,
   ZoneLocksResponse,
 } from '@audit5s/contracts';
+import { TAKE_OVER_WITHOUT_SIGN_OUT_ROLES } from '@audit5s/contracts';
 import {
   assertTransition,
   auditTypeRequiresZonePhoto,
@@ -368,11 +370,20 @@ export class AuditsService {
       return toAudit(audit);
     }
 
+    this.assertCallerHoldsLock(scope, audit);
+
     try {
       assertTransition('audit', audit.status, 'PAUSED', { role: scope.actor.role });
     } catch (error) {
       throw asAppError(error);
     }
+
+    // Where to resume is a hint, so it must not block the pause. A Zone the server refused
+    // (a Zone lock) never arrived, and naming it failed the whole pause on the foreign key.
+    const resumeZone = request.resumeAuditZoneId
+      ? await this.repository.findZone(scope, request.resumeAuditZoneId)
+      : null;
+    const resumeAuditZoneId = resumeZone?.auditId === auditId ? resumeZone.id : null;
 
     // N7's Super Admin notification rides the same transaction as the pause (R-2), and
     // cannot block it: the enqueue is a row in this database, not a delivery.
@@ -380,7 +391,7 @@ export class AuditsService {
       status: 'PAUSED',
       pausedAt: new Date(),
       pauseReason: request.reason ?? null,
-      ...(request.resumeAuditZoneId ? { resumeAuditZoneId: request.resumeAuditZoneId } : {}),
+      ...(resumeAuditZoneId ? { resumeAuditZoneId } : {}),
       clientUpdatedAt: new Date(),
     }, (tx) =>
       this.events.emit(tx, {
@@ -398,8 +409,8 @@ export class AuditsService {
       }),
     );
 
-    if (request.resumeAuditZoneId && request.resumeQuestionId) {
-      await this.repository.updateZone(scope, request.resumeAuditZoneId, {
+    if (resumeAuditZoneId && request.resumeQuestionId) {
+      await this.repository.updateZone(scope, resumeAuditZoneId, {
         resumeQuestionId: request.resumeQuestionId,
         clientUpdatedAt: new Date(),
       });
@@ -465,6 +476,8 @@ export class AuditsService {
     if (isAuditCompleted(audit.status)) {
       return toAudit(audit);
     }
+
+    this.assertCallerHoldsLock(scope, audit);
 
     const zones = await this.repository.zoneCompletionState(scope, auditId);
     const allZonesCompleted = zones.total > 0 && zones.completed === zones.total;
@@ -610,6 +623,78 @@ export class AuditsService {
     );
 
     return this.get(scope, auditId);
+  }
+
+  /**
+   * `POST /audits/{id}/take-over` — R-92: an open audit belongs to its auditor's account,
+   * not to the device it was started on.
+   *
+   * The lock (D7) moves to the calling device and nothing else changes: status, answers and
+   * cursors stay as the server has them. It is still one writer at a time. The device that
+   * held the audit loses it, and whatever it pushes afterwards is quarantined as
+   * `DEVICE_NOT_OWNER` (§9.5), held for review rather than dropped.
+   *
+   * - Only the auditor's own audit, and only while it is IN_PROGRESS or PAUSED.
+   * - A Super Admin or Coordinator takes it straight across (owner, 2026-11-26).
+   * - A Consultant or Zone Leader must first sign out of the device that holds it, which is
+   *   `POST /devices/{id}/revoke` from the new device. Until then the move is refused with
+   *   `DEVICE_STILL_SIGNED_IN`, so their audit is never on two signed-in devices at once.
+   *
+   * Returns the detail, because the caller is about to rebuild the audit locally and needs
+   * its Zones and answers anyway.
+   */
+  async takeOver(
+    scope: ScopeContext,
+    auditId: string,
+    request: TakeOverAuditRequest,
+  ): Promise<AuditDetail> {
+    const audit = await this.mustFind(scope, auditId);
+    const deviceId = this.requireDevice(scope, request.deviceId);
+    await this.requireOwnDevice(scope, deviceId);
+
+    if (audit.auditorUserId !== scope.actor.userId) {
+      throw AppError.forbidden('FORBIDDEN', 'Only the auditor can continue this audit on another device');
+    }
+    if (audit.status !== 'IN_PROGRESS' && audit.status !== 'PAUSED') {
+      throw AppError.conflict(
+        'INVALID_STATE_TRANSITION',
+        `An audit that is ${audit.status} cannot move to another device`,
+      );
+    }
+
+    // Idempotent: already here.
+    if (audit.owningDeviceId === deviceId) {
+      return this.detail(scope, auditId);
+    }
+
+    const from = audit.owningDeviceId;
+    if (
+      from !== null &&
+      !TAKE_OVER_WITHOUT_SIGN_OUT_ROLES.includes(scope.actor.role) &&
+      (await this.repository.isOwnDevice(scope, from))
+    ) {
+      throw AppError.conflict(
+        'DEVICE_STILL_SIGNED_IN',
+        'This audit is open on another device you are still signed in on. Sign out of that device first.',
+      );
+    }
+
+    const moved = await this.repository.transferOwnership(scope, auditId, from, deviceId);
+    if (!moved) {
+      // The lock moved again, or the audit finished, between the read and the write.
+      throw this.notOwner();
+    }
+
+    await this.auditLog.record({
+      action: 'audit.device_taken_over',
+      resourceType: 'audit',
+      resourceId: auditId,
+      unitId: audit.unitId,
+      before: { owningDeviceId: from },
+      after: { owningDeviceId: deviceId },
+    });
+
+    return this.detail(scope, auditId);
   }
 
   /** Administrative voiding. Every row is retained — that is the whole of A-1. */
@@ -826,7 +911,7 @@ export class AuditsService {
       const afterPhotos: Record<string, unknown> = {};
       for (const change of evidenceChanges) {
         const photo = await this.evidence.get(scopeFor(scope, 'evidence:read'), change.evidenceId);
-        if (photo.auditId !== auditId || (photo.kind !== 'QUESTION_EVIDENCE' && photo.kind !== 'WALK_BY_PHOTO')) {
+        if (photo.auditId !== auditId || !['QUESTION_EVIDENCE', 'WALK_BY_PHOTO', 'SUMMARY_PHOTO'].includes(photo.kind)) {
           throw AppError.notFound('No such photo on this audit');
         }
         if (change.isSummaryFlagged === true && !canBeSummaryFlagged(photo.classification)) {
@@ -1042,6 +1127,24 @@ export class AuditsService {
       throw AppError.forbidden('DEVICE_NOT_OWNER', 'This session is bound to another device');
     }
     return deviceId;
+  }
+
+  /**
+   * D7 for the auditor's own pause and completion, now that an open audit can move (R-92).
+   *
+   * A device the audit has been taken away from still holds its old copy, and its outbox may
+   * still carry a pause or a completion. Applied, either would act on the audit the new device
+   * is running. Refused here as `DEVICE_NOT_OWNER`, the sync path quarantines it (§9.5) for
+   * review instead. A Super Admin pausing somebody else's audit is not the auditor and is not
+   * held to a device; a free lock, or a call naming no device, is left as it was.
+   */
+  private assertCallerHoldsLock(scope: ScopeContext, audit: { auditorUserId: string; owningDeviceId: string | null }): void {
+    if (audit.auditorUserId !== scope.actor.userId) return;
+    const callerDevice = scope.actor.deviceId;
+    if (!callerDevice || audit.owningDeviceId === null) return;
+    if (audit.owningDeviceId !== callerDevice) {
+      throw this.notOwner();
+    }
   }
 
   private notOwner(): AppError {

@@ -37,13 +37,22 @@ import {
   Th,
   type RowAction,
 } from '@/components/ui';
+import { ZoneTags } from '@/components/AuditGroupRows';
 import { useSession } from '@/lib/session';
 import { bandTextClass } from '@/lib/bands';
 import { cn } from '@/lib/cn';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useRouterState, useSearch } from '@tanstack/react-router';
 import { RowToggle, rowToggleProps } from '@/features/audits/AuditsPage';
 import { AUDIT_STATUS_LABEL, AUDIT_TYPE_LABEL, ROLE_LABEL, roleLabel } from '@/lib/labels';
-import { formatDate, formatDateTime, formatScore, mayGrantKaizen, zoneDisplayLabel } from '@audit5s/domain';
+import {
+  auditZoneTags,
+  formatDate,
+  formatDateTime,
+  formatScore,
+  groupAuditsByUnit,
+  mayGrantKaizen,
+  zoneDisplayLabel,
+} from '@audit5s/domain';
 
 /** Least privileged first, so a slip of the hand never lands on Super Admin (US3). */
 const ROLES_BY_REACH: readonly Role[] = ['ZONE_LEADER', 'CONSULTANT', 'COORDINATOR', 'SUPER_ADMIN'];
@@ -76,6 +85,12 @@ export function UsersPage() {
   const [issued, setIssued] = useState<CreateUserResponse | null>(null);
   const [search, setSearch] = useState('');
   const [role, setRole] = useState<Role | ''>('');
+  const inKaizen = useRouterState({ select: (s) => s.location.pathname.startsWith('/kaizen/') });
+  const queryClient = useQueryClient();
+  const grantKaizen = useMutation({
+    mutationFn: (userId: string) => api.patch<User>(`/users/${userId}`, { kaizenAccess: true }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
+  });
 
   const users = useQuery({
     queryKey: ['users'],
@@ -138,9 +153,12 @@ export function UsersPage() {
             onCreated={(response) => {
               setIssued(response);
               setCreating(false);
+              // R-85: someone added from inside Kaizen is added for Kaizen.
+              if (inKaizen && response.user.role !== 'SUPER_ADMIN') grantKaizen.mutate(response.user.id);
             }}
           />
         )}
+        <ErrorNotice error={grantKaizen.error} />
 
         <div className="grid gap-3 border-b border-rule-soft bg-ground p-4 sm:grid-cols-2">
           <Field label="Search users">
@@ -509,24 +527,36 @@ function AssignmentList({ assignments }: { assignments: AuditAssignment[] }) {
   );
 }
 
+/**
+ * A person's audits, grouped by Unit like every audit list (owner, 2026-11-27), each wearing
+ * its Zones as tags. The twelve most recent; the rest are counted.
+ */
 function AuditList({ audits, empty }: { audits: Audit[]; empty: string }) {
   if (audits.length === 0) return <p className="text-muted">{empty}</p>;
   return (
     <ul>
-      {audits.slice(0, 12).map((audit) => (
-        <li key={audit.id}>
-          <Link to="/audits" search={{ audit: audit.id }}>
-            {audit.unitName}
-          </Link>
-          <span className="text-muted">
-            {' '}· {AUDIT_STATUS_LABEL[audit.status]} ·{' '}
-            {formatDate(audit.completedAt ?? audit.startedAt ?? audit.createdAt)}
-          </span>
-          {audit.scored && audit.totals.scorePercentage !== null && audit.completedAt ? (
-            <span className={cn('gb-data ml-2', bandTextClass(audit.totals.scorePercentage))}>
-              {formatScore(audit.totals.scorePercentage)}%
-            </span>
-          ) : null}
+      {groupAuditsByUnit(audits.slice(0, 12), (audit) => audit).map((unit) => (
+        <li key={unit.unitId}>
+          <span className="font-bold">{unit.unitName}</span>
+          <ul className="ml-1 border-l border-rule pl-3">
+            {unit.items.map((audit) => (
+              <li key={audit.id} className="py-1">
+                <ZoneTags tags={auditZoneTags(audit)} />
+                <Link to="/audits" search={{ audit: audit.id }}>
+                  {AUDIT_TYPE_LABEL[audit.auditType]}
+                </Link>
+                <span className="text-muted">
+                  {' '}· {AUDIT_STATUS_LABEL[audit.status]} ·{' '}
+                  {formatDate(audit.completedAt ?? audit.startedAt ?? audit.createdAt)}
+                </span>
+                {audit.scored && audit.totals.scorePercentage !== null && audit.completedAt ? (
+                  <span className={cn('gb-data ml-2', bandTextClass(audit.totals.scorePercentage))}>
+                    {formatScore(audit.totals.scorePercentage)}%
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
         </li>
       ))}
       {audits.length > 12 && <li className="text-muted">…and {audits.length - 12} earlier</li>}
