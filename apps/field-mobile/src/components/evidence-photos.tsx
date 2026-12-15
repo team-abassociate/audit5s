@@ -14,7 +14,7 @@ import { applyLocalPhotoOverride } from '../lib/db/audit.repository';
 import { useLocalDatabase } from '../lib/db/provider';
 import { createThemedStyles, type Tone } from '../lib/theme';
 import { PhotoZoomViewer } from './kaizen-photo-viewer';
-import { Button, Card, CardHeader, Chip, ConfirmAction, ErrorBanner, Field, Label, Muted, SelectField } from './ui';
+import { Button, Card, CardHeader, Chip, ConfirmAction, ErrorBanner, Field, Label, Muted, SelectField, useKeyboardHeight } from './ui';
 
 /**
  * The photographs of a scored Zone: thumbnails, a full-size preview, delete (E-4) and the
@@ -204,6 +204,9 @@ export function SummaryPhotoSheet({
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  // A Modal is outside every Screen, so it makes its own room for the keyboard: the remark
+  // box and Continue stay above it, and the focused box scrolls into view.
+  const keyboard = useKeyboardHeight();
   const [questionId, setQuestionId] = useState<string | null>(null);
   const [remark, setRemark] = useState('');
 
@@ -220,7 +223,7 @@ export function SummaryPhotoSheet({
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.preview, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+      <View style={[styles.preview, { paddingTop: insets.top + 12, paddingBottom: keyboard > 0 ? keyboard : insets.bottom + 12 }]}>
         <ScrollView contentContainerStyle={styles.previewContent} keyboardShouldPersistTaps="handled">
           <Text style={styles.previewTitle} accessibilityRole="header">
             {title} summary photo
@@ -358,6 +361,9 @@ export function PhotoPreview({
 }) {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  // A Modal is outside every Screen, so it makes its own room for the keyboard: the remark
+  // box and Continue stay above it, and the focused box scrolls into view.
+  const keyboard = useKeyboardHeight();
   const database = useLocalDatabase();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -437,7 +443,7 @@ export function PhotoPreview({
 
   return (
     <Modal visible animationType="slide" onRequestClose={close} statusBarTranslucent>
-      <View style={[styles.preview, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+      <View style={[styles.preview, { paddingTop: insets.top + 12, paddingBottom: keyboard > 0 ? keyboard : insets.bottom + 12 }]}>
         <ScrollView contentContainerStyle={styles.previewContent}>
           <Text style={styles.previewTitle} accessibilityRole="header">
             Photograph
