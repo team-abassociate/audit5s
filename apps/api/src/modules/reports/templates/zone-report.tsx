@@ -251,13 +251,16 @@ function ZoneTrend({ zone, payload }: { zone: ReportZone; payload: ReportPayload
             })}
           </tbody>
         </table>
-        <TrendBars
-          points={history.map((point) => ({ label: formatDate(point.auditDate), pct: point.scorePercentage }))}
-          bands={payload.bands}
-          brand={payload.brand}
-          width={300}
-          height={140}
-        />
+        <div className="trend-chart">
+          <TrendBars
+            points={history.map((point) => ({ label: formatDate(point.auditDate), pct: point.scorePercentage }))}
+            bands={payload.bands}
+            brand={payload.brand}
+            width={380}
+            // As tall as the table of six audits; a shorter table stretches to the chart.
+            height={Math.max(130, 16 + 31 * history.length)}
+          />
+        </div>
       </div>
     </div>
   );
