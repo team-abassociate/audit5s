@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AUDITS_BEGAN_AT, auditTrend, freezePayload, freezeTrendPayload, monthlyOf, unitTrend, zoneMonthlyOf, type FreezeInput } from './report-payload';
+import { reportFileName } from './report-file-name';
+import { reportSubject } from './report-subject';
 
 /**
  * Field report, 2026-09-30: an after-evidence report printed each finding's own photograph
@@ -98,6 +100,58 @@ function input(): FreezeInput {
 }
 
 describe('freezePayload', () => {
+  it('prints the chosen report date everywhere, and keeps the real dates beside it (R-96)', () => {
+    const base = input();
+    const at = new Date('2026-11-02T06:00:00Z');
+    const earlier = new Date('2026-10-05T06:00:00Z');
+    const zone = { ...base.zones[0]!, auditCompletedAt: at };
+    const later = { ...zone, auditZoneId: 'zone-2', auditCompletedAt: new Date('2026-11-04T06:00:00Z') };
+    const history = [
+      { auditZoneId: 'zone-1', auditDate: at, rawScore: 70, maxScore: 80, scorePercentage: '87.500' },
+      { auditZoneId: 'zone-0', auditDate: earlier, rawScore: 50, maxScore: 80, scorePercentage: '62.500' },
+    ];
+    const dated = { ...base, zones: [zone], history, monthHistory: history, reportDate: '2026-10-31' };
+
+    const payload = freezePayload(dated);
+    const printed = '2026-10-31T06:30:00.000Z';
+    expect(payload.zones[0]!.auditDate).toBe(printed);
+    expect(payload.audit!.completedAt).toBe(printed);
+    expect(payload.auditDateRange).toEqual({ from: printed, to: printed });
+    // Only the reported audit moves, and its score moves to the printed date's month.
+    expect(payload.zones[0]!.history!.map((point) => point.auditDate)).toEqual([earlier.toISOString(), printed]);
+    expect(payload.zones[0]!.monthly).toMatchObject([{ month: '2026-10', rawScore: 120, maxScore: 160 }]);
+    // Evidence keeps its own date, and the real audit date is frozen with the report.
+    expect(payload.zones[0]!.nonconformities[0]!.capturedAt).toBe('2026-09-23T06:00:00.000Z');
+    expect(payload.reportDate).toBe('2026-10-31');
+    expect(payload.actualAuditDateRange).toEqual({ from: at.toISOString(), to: at.toISOString() });
+    expect(reportSubject(payload)).toMatchObject({ auditedTo: at.toISOString(), reportDate: '2026-10-31' });
+    expect(reportFileName(payload)).toContain('31 Oct 2026');
+
+    // A summary over several days prints the one day.
+    const summary = freezePayload({
+      ...dated,
+      kind: 'MULTI_ZONE_SUMMARY',
+      zones: [zone, later],
+      unitScores: [{ auditZoneId: 'zone-1', auditDate: at, rawScore: 70, maxScore: 80 }],
+      generatedAt: new Date('2026-11-05T06:00:00Z'),
+    });
+    expect(summary.auditDateRange).toEqual({ from: printed, to: printed });
+    expect(summary.summaryExtras!.monthly).toMatchObject([
+      { month: '2026-10', rawScore: 70 },
+      { month: '2026-11', scorePercentage: null },
+    ]);
+    expect(reportSubject(summary)).toMatchObject({
+      auditedFrom: at.toISOString(),
+      auditedTo: '2026-11-04T06:00:00.000Z',
+    });
+  });
+
+  it('carries no report date when none was chosen', () => {
+    const payload = freezePayload(input());
+    expect(payload).not.toHaveProperty('reportDate');
+    expect(payload).not.toHaveProperty('actualAuditDateRange');
+  });
+
   it('prints a Nonconformity summary photo of its own apart from the findings (R-91)', () => {
     const base = input();
     const own = {

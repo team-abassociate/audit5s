@@ -496,7 +496,12 @@ export class ReportsRepository extends BaseRepository {
       audits.completedAt,
     );
     return tx
-      .select({ auditDate, rawScore: auditZones.rawScore, maxScore: auditZones.maxScore })
+      .select({
+        auditZoneId: auditZones.id,
+        auditDate,
+        rawScore: auditZones.rawScore,
+        maxScore: auditZones.maxScore,
+      })
       .from(auditZones)
       .innerJoin(audits, eq(audits.id, auditZones.auditId))
       .where(

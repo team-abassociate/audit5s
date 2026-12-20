@@ -379,6 +379,15 @@ export const reportPayloadSchema = z.object({
   sections: z.array(sectionScoreSchema),
   /** Summary metadata, when the selection spans several audits or auditors (§4.3 item 2). */
   auditDateRange: z.object({ from: isoDateTimeSchema, to: isoDateTimeSchema }).nullable(),
+  /**
+   * R-96: the one date a Super Admin chose for this report to print as its audit date, and
+   * when the audits really finished. Both absent on a report that prints its real dates.
+   */
+  reportDate: z.iso.date().optional(),
+  actualAuditDateRange: z
+    .object({ from: isoDateTimeSchema, to: isoDateTimeSchema })
+    .nullable()
+    .optional(),
   auditorNames: z.array(z.string()),
   closure: reportClosureSchema.nullable(),
   summaryExtras: reportSummaryExtrasSchema.nullable(),
@@ -410,6 +419,8 @@ export const reportSubjectSchema = z.object({
   /** When the audited work finished: one instant for a Zone report, a span for a summary. */
   auditedFrom: isoDateTimeSchema.nullable(),
   auditedTo: isoDateTimeSchema.nullable(),
+  /** R-96: the audit date the PDF prints instead of the real one above. Absent when it prints that. */
+  reportDate: z.iso.date().optional(),
 });
 export type ReportSubject = z.infer<typeof reportSubjectSchema>;
 
@@ -448,6 +459,9 @@ export const reportSnapshotSchema = z.object({
 });
 export type ReportSnapshot = z.infer<typeof reportSnapshotSchema>;
 
+/** R-96: `YYYY-MM-DD`, India's calendar. Printed as the audit date; the audit keeps its own. */
+const reportDateSchema = z.iso.date();
+
 /**
  * `POST /reports/generate` (§8.9). Super Admin only — a Consultant is refused by
  * `PermissionGuard` because the role holds no `report:generate` cell at all (N5).
@@ -456,8 +470,16 @@ export type ReportSnapshot = z.infer<typeof reportSnapshotSchema>;
  * leaving three optional fields and a runtime check.
  */
 export const generateReportRequestSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('INITIAL_ZONE'), auditZoneId: uuidSchema }),
-  z.object({ kind: z.literal('AFTER_EVIDENCE_ZONE'), auditZoneId: uuidSchema }),
+  z.object({
+    kind: z.literal('INITIAL_ZONE'),
+    auditZoneId: uuidSchema,
+    reportDate: reportDateSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('AFTER_EVIDENCE_ZONE'),
+    auditZoneId: uuidSchema,
+    reportDate: reportDateSchema.optional(),
+  }),
   z
     .object({
       kind: z.literal('MULTI_ZONE_SUMMARY'),
@@ -479,6 +501,7 @@ export const generateReportRequestSchema = z.discriminatedUnion('kind', [
        * the audits of this assignment group, not from the Unit's latest audit of it.
        */
       assignmentGroupId: uuidSchema.optional(),
+      reportDate: reportDateSchema.optional(),
     })
     .refine((request) => request.selectedZoneIds.length > 0 || request.selectedAuditZoneIds, {
       message: 'Select at least one Zone',
@@ -503,6 +526,15 @@ export const generateReportRequestSchema = z.discriminatedUnion('kind', [
     }),
 ]);
 export type GenerateReportRequest = z.infer<typeof generateReportRequestSchema>;
+
+/**
+ * `POST /reports/{snapshotId}/regenerate`. The body is optional. R-96: no `reportDate` keeps
+ * the one the previous version printed, a date changes it, and null goes back to the real one.
+ */
+export const regenerateReportRequestSchema = z
+  .object({ reportDate: reportDateSchema.nullable().optional() })
+  .nullish();
+export type RegenerateReportRequest = z.infer<typeof regenerateReportRequestSchema>;
 
 export const listReportsQuerySchema = paginationQuerySchema.extend({
   auditId: uuidSchema.optional(),

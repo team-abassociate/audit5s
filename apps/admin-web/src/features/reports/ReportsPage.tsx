@@ -7,11 +7,12 @@ import { useSession } from '@/lib/session';
 import { cn } from '@/lib/cn';
 import { RowToggle, rowToggleProps } from '@/features/audits/AuditsPage';
 import { REPORT_EDITION_LABEL } from '@/lib/labels';
-import { formatDateTime } from '@audit5s/domain';
+import { formatDate, formatDateTime } from '@audit5s/domain';
 import { useUnitScope } from '@/lib/scope';
 import { isWorstCase } from '@/features/audit-log/worst-case';
 import { worstReports } from './worst-case';
 import { ReportPreviewPanel } from './ReportPreviewPanel';
+import { ReportDateField } from './SummaryZonePicker';
 import { NewReportDialog, type NewReportPreset } from './NewReportDialog';
 import { loadReportPdf, savePdf } from './report-pdf';
 import {
@@ -299,10 +300,11 @@ function Library({
   const queryClient = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   // The question stays drawn while its dialog fades out, so `open` is separate.
-  const [regen, setRegen] = useState<{ snapshot: ReportSnapshot; open: boolean } | null>(null);
+  const [regen, setRegen] = useState<{ snapshot: ReportSnapshot; open: boolean; reportDate: string } | null>(null);
 
   const regenerate = useMutation({
-    mutationFn: (snapshotId: string) => api.post<ReportSnapshot>(`/reports/${snapshotId}/regenerate`),
+    mutationFn: ({ snapshot, reportDate }: { snapshot: ReportSnapshot; reportDate: string }) =>
+      api.post<ReportSnapshot>(`/reports/${snapshot.id}/regenerate`, { reportDate: reportDate || null }),
     onSuccess: async (snapshot) => {
       setRegen((current) => current && { ...current, open: false });
       await queryClient.invalidateQueries({ queryKey: ['reports'] });
@@ -361,6 +363,11 @@ function Library({
         )}
       >
         <Td>
+          {snapshot.subject.reportDate ? (
+            <div className="text-xs text-ink-2">
+              Prints {formatDate(`${snapshot.subject.reportDate}T12:00:00+05:30`)} as the audit date
+            </div>
+          ) : null}
           {isLatest ? (
             <>
               <RowToggle open={open} onClick={() => onPreview(snapshot.id)}>
@@ -414,12 +421,12 @@ function Library({
                     ...(isLatest
                       ? [
                           {
-                            label: 'Regenerate',
+                            label: snapshot.kind === 'TREND_SUMMARY' ? 'Regenerate' : 'Regenerate or change date',
                             disabled: inFlight,
                             hint: inFlight ? 'This version is still rendering.' : 'Issue a new version from the current data.',
                             onSelect: () => {
                               regenerate.reset();
-                              setRegen({ snapshot, open: true });
+                              setRegen({ snapshot, open: true, reportDate: snapshot.subject.reportDate ?? '' });
                             },
                           },
                         ]
@@ -523,9 +530,17 @@ function Library({
           pending={regenerate.isPending}
           error={regenerate.error}
           onCancel={() => setRegen({ ...regen, open: false })}
-          onConfirm={() => regenerate.mutate(regen.snapshot.id)}
+          onConfirm={() => regenerate.mutate(regen)}
         >
           It is issued from the current data as a new version; v{regen.snapshot.version} stays in the history.
+          {regen.snapshot.kind === 'TREND_SUMMARY' ? null : (
+            <div className="mt-3">
+              <ReportDateField
+                value={regen.reportDate}
+                onChange={(reportDate) => setRegen({ ...regen, reportDate })}
+              />
+            </div>
+          )}
         </ConfirmDialog>
       ) : null}
     </div>

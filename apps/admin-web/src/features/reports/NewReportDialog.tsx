@@ -4,7 +4,7 @@ import { isAuditCompleted, zoneDisplayLabel } from '@audit5s/domain';
 import type { Audit, AuditDetail, Page, ReportSnapshot, Unit } from '@audit5s/contracts';
 import { api, fetchAll } from '@/lib/api';
 import { Button, Combobox, Dialog, ErrorNotice, Field, Select, Spinner } from '@/components/ui';
-import { PreviewButton, SummaryZonePicker } from './SummaryZonePicker';
+import { PreviewButton, ReportDateField, SummaryZonePicker } from './SummaryZonePicker';
 import { TrendPicker } from './TrendPicker';
 import { zoneDocumentKey } from './report-library';
 import { REPORT_EDITION_LABEL } from '@/lib/labels';
@@ -138,6 +138,7 @@ function ZoneReportForm({
   const [auditId, setAuditId] = useState(initialAuditId);
   const [auditZoneId, setAuditZoneId] = useState('');
   const [edition, setEdition] = useState<'INITIAL_ZONE' | 'AFTER_EVIDENCE_ZONE'>('INITIAL_ZONE');
+  const [reportDate, setReportDate] = useState('');
 
   const audits = useQuery({
     queryKey: ['audits', 'completed', 'all-units'],
@@ -167,7 +168,7 @@ function ZoneReportForm({
   });
   const zones = (detail.data?.zones ?? []).filter((zone) => zone.status !== 'WITHDRAWN');
 
-  const body = { kind: edition, auditZoneId };
+  const body = { kind: edition, auditZoneId, ...(reportDate ? { reportDate } : {}) };
 
   // What this Zone already has, so a second issue is a decision rather than an accident.
   const existing = useMemo(() => {
@@ -254,6 +255,7 @@ function ZoneReportForm({
             </label>
           </div>
         </fieldset>
+        <ReportDateField value={reportDate} onChange={setReportDate} />
         {existing ? (
           <p className="gb-notice m-0">
             This Zone already has v{existing.version} ({REPORT_EDITION_LABEL[existing.kind]}, generated{' '}

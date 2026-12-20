@@ -21,7 +21,8 @@ export function reportSubject(payload: ReportPayload): ReportSubject {
       : [...new Set(zones.map((each) => each.auditorName).filter(Boolean))];
 
   // A Zone report is one audit, finished at one moment; only a summary covers a span.
-  const range = zone ? null : payload.auditDateRange;
+  // R-96: the list says when the work was really done, whatever date the PDF prints.
+  const range = payload.actualAuditDateRange ?? (zone ? null : payload.auditDateRange);
   const finished = payload.audit?.completedAt ?? zone?.auditDate ?? zones[0]?.auditDate ?? null;
 
   return {
@@ -31,5 +32,6 @@ export function reportSubject(payload: ReportPayload): ReportSubject {
     auditorNames,
     auditedFrom: range?.from ?? finished,
     auditedTo: range?.to ?? finished,
+    ...(payload.reportDate ? { reportDate: payload.reportDate } : {}),
   };
 }

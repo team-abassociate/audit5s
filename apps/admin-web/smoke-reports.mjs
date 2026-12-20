@@ -64,6 +64,7 @@ const finishedAudit = {
   totals: { applicableQuestions: 100, naQuestions: 0, rawScore: 120, maxScore: 200, scorePercentage: 60 },
 };
 const generated = [];
+const regenerated = [];
 
 /** A report as `GET /reports` returns it: named by its `subject`, read from the payload. */
 function snapshot({ subject = {}, ...overrides }) {
@@ -206,6 +207,16 @@ await page.route('**/api/v1/**', async (route) => {
       ),
     });
   }
+  if (path === `/api/v1/reports/${ids.report}/regenerate`) {
+    regenerated.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 202,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        snapshot({ id: ids.report, kind: 'INITIAL_ZONE', version: 2, status: 'QUEUED', auditZoneId: ids.auditZoneOne }),
+      ),
+    });
+  }
   if (path === `/api/v1/units/${ids.unit}/zones`) {
     return json({
       data: [
@@ -286,8 +297,18 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog').waitFor({ state: 'hidden' });
 
+  // R-96: Regenerate takes the audit date the new version prints.
+  await more.click();
+  await page.getByRole('menuitem', { name: /Regenerate or change date/ }).click();
+  const regenerateDialog = page.getByRole('alertdialog', { name: /^Regenerate Zone 1/ });
+  await regenerateDialog.getByLabel(/^Audit date on the report/).fill('2026-09-10');
+  await regenerateDialog.getByRole('button', { name: 'Regenerate', exact: true }).click();
+  await page.getByText('New version queued').waitFor();
+  await regenerateDialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(regenerated, [{ reportDate: '2026-09-10' }]);
+
   // A click on the report opens its PDF beside the list, drawn by PDF.js from the built worker.
-  await page.getByText('Zone 1 — Press shop').click();
+  await page.getByRole('button', { name: 'Zone 1 — Press shop', exact: true }).click();
   const panel = page.getByRole('complementary', { name: /^Preview of / });
   await panel.waitFor();
   await panel.locator('.gb-pdf-page[data-drawn]').first().waitFor();
@@ -317,12 +338,18 @@ try {
   // The unit summary is chosen audited Zone by audited Zone, not handed every Zone.
   await page.getByText('Priya Nair · 2 Zones').waitFor();
   await page.getByRole('checkbox', { name: /Stores/ }).check();
+  await dialog.getByLabel(/^Audit date on the report/).fill('2026-09-11');
   await page.getByRole('button', { name: 'Generate summary of 1 Zone' }).click();
   // The dialog closes and the slip says what was queued, in the report's own name.
   await page.getByText('Report queued').waitFor();
   await page.getByText(/Nashik Plant · Unit summary of 1 Zone/).waitFor();
   assert.deepEqual(generated, [
-    { kind: 'MULTI_ZONE_SUMMARY', unitId: ids.unit, selectedAuditZoneIds: [ids.auditZoneTwo] },
+    {
+      kind: 'MULTI_ZONE_SUMMARY',
+      unitId: ids.unit,
+      selectedAuditZoneIds: [ids.auditZoneTwo],
+      reportDate: '2026-09-11',
+    },
   ]);
   assert.deepEqual(errors, []);
   console.log('reports and /ca camera smoke passed with no console errors');
