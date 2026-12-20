@@ -218,6 +218,40 @@ describe('versioning and regeneration (RS-1)', () => {
     expect(history.data.map((row) => row.version).sort()).toEqual([1, 2]);
   }, 120_000);
 
+  it('prints a chosen audit date, keeps it on regenerate, and leaves the audit alone (R-96)', async () => {
+    const { auditZoneId } = await completedZone();
+    const auditDates = async () =>
+      (
+        await world.owner.query(
+          `SELECT a.started_at, a.completed_at, az.completed_at AS zone_completed_at
+             FROM audit_zone az JOIN audit a ON a.id = az.audit_id WHERE az.id = $1`,
+          [auditZoneId],
+        )
+      ).rows;
+    const before = await auditDates();
+    const regenerate = async (id: string, body?: unknown) =>
+      (await world.request('POST', `${base}/reports/${id}/regenerate`, { token: superAdmin, body }))
+        .body as ReportSnapshot;
+
+    const real = (await generate(superAdmin, { kind: 'INITIAL_ZONE', auditZoneId })).body as ReportSnapshot;
+    const dated = await regenerate(real.id, { reportDate: '2026-01-15' });
+    // Another date is another document, so it does not join the one still queued.
+    expect(dated.id).not.toBe(real.id);
+    expect(dated.subject).toEqual({ ...real.subject, reportDate: '2026-01-15' });
+
+    await world.owner.query(`UPDATE report_snapshot SET status = 'FAILED', failed_reason = 'test' WHERE id = ANY($1)`, [
+      [real.id, dated.id],
+    ]);
+    const kept = await regenerate(dated.id);
+    expect(kept.subject.reportDate).toBe('2026-01-15');
+    const cleared = await regenerate(kept.id, { reportDate: null });
+    expect(cleared.subject.reportDate).toBeUndefined();
+
+    const future = await generate(superAdmin, { kind: 'INITIAL_ZONE', auditZoneId, reportDate: '2999-01-01' });
+    expect(future.status).toBe(422);
+    expect(await auditDates()).toEqual(before);
+  }, 120_000);
+
   it('refuses at the database to rewrite a READY snapshot, whatever the code does', async () => {
     const { auditZoneId } = await completedZone();
     const snapshot = (await generate(superAdmin, { kind: 'INITIAL_ZONE', auditZoneId }))

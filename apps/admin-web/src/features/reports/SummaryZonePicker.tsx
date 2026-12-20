@@ -4,7 +4,7 @@ import { formatDateTime, formatWeekdayDate, isAuditCompleted, istDateKey, report
 import type { Audit, AuditScoreSummary, ReportSnapshot } from '@audit5s/contracts';
 import { api, fetchAll } from '@/lib/api';
 import { AUDIT_TYPE_LABEL } from '@/lib/labels';
-import { Badge, Button, ErrorNotice, Field, Select, Spinner } from '@/components/ui';
+import { Badge, Button, DateInput, ErrorNotice, Field, Select, Spinner } from '@/components/ui';
 
 /**
  * The unit summary's selection, made one audited Zone at a time.
@@ -33,6 +33,7 @@ export function SummaryZonePicker({
   const [day, setDay] = useState<string | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reportDate, setReportDate] = useState('');
 
   const audits = useQuery({
     queryKey: ['audits', 'unit', unitId],
@@ -86,7 +87,12 @@ export function SummaryZonePicker({
       on ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id)),
     );
 
-  const body = { kind: 'MULTI_ZONE_SUMMARY' as const, unitId, selectedAuditZoneIds: chosen };
+  const body = {
+    kind: 'MULTI_ZONE_SUMMARY' as const,
+    unitId,
+    selectedAuditZoneIds: chosen,
+    ...(reportDate ? { reportDate } : {}),
+  };
 
   const generate = useMutation({
     mutationFn: () => api.post<ReportSnapshot>('/reports/generate', body),
@@ -214,6 +220,8 @@ export function SummaryZonePicker({
         any date. Take each Zone from one audit only, or it is counted twice.
       </p>
 
+      <ReportDateField value={reportDate} onChange={setReportDate} />
+
       {generate.error ? <ErrorNotice error={generate.error} /> : null}
       {notice ? <p className="gb-slip">{notice}</p> : null}
 
@@ -225,6 +233,27 @@ export function SummaryZonePicker({
             : `Generate summary${chosen.length > 0 ? ` of ${chosen.length} Zone${chosen.length === 1 ? '' : 's'}` : ''}`}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * R-96: one audit date for the whole report, for an audit that ran over to other days. Empty
+ * prints the real dates. Only the document changes; the list and the audit keep the real ones.
+ */
+export function ReportDateField({ value, onChange }: { value: string; onChange: (date: string) => void }) {
+  return (
+    <div className="max-w-xs">
+      <Field
+        label="Audit date on the report (optional)"
+        hint="Printed instead of the real audit date. Leave empty to print the real one. The audit record does not change."
+      >
+        <DateInput
+          value={value}
+          max={istDateKey(new Date()) ?? undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </Field>
     </div>
   );
 }

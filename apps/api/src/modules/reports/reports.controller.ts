@@ -13,10 +13,12 @@ import {
 import {
   generateReportRequestSchema,
   listReportsQuerySchema,
+  regenerateReportRequestSchema,
   revokeTokenRequestSchema,
   type GenerateReportRequest,
   type ListReportsQuery,
   type Page,
+  type RegenerateReportRequest,
   type ReportAccessToken,
   type ReportDownloadUrl,
   type ReportPayload,
@@ -137,8 +139,9 @@ export class ReportsController {
   regenerate(
     @CurrentScope() scope: ScopeContext,
     @Param('snapshotId', ParseUUIDPipe) snapshotId: string,
+    @Body(new ZodValidationPipe(regenerateReportRequestSchema)) body: RegenerateReportRequest,
   ): Promise<ReportSnapshot> {
-    return this.reports.regenerate(scope, snapshotId);
+    return this.reports.regenerate(scope, snapshotId, body);
   }
 
   /**

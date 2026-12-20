@@ -3347,3 +3347,22 @@ the role could only read Kaizens. Now:
   Units, not a Zone Leader's "My Kaizens".
 - 0073 widens only the insert policy; update, photo and reopen policies follow the author, and
   0052's RESTRICTIVE policies still require the grant.
+
+## R-96 — A report can print another audit date; the audit keeps its own
+
+**Requested 2026-12-20; owner.** An audit that could not be held when scheduled, or that ran over
+several days, gave management reports with scattered dates. A Super Admin may now choose the one
+audit date a report prints.
+
+- **Where:** `reportDate` (`YYYY-MM-DD`, not after today) on `POST /reports/generate` and
+  `/preview`, for a Zone report and a Unit summary, and on `/reports/{id}/regenerate`. There, no
+  value keeps the previous version's date and null goes back to the real one. Changing the date
+  issues a new version (RS-1). A summary of summaries compares several dates, so it takes none.
+- **What it changes:** that document's audit date, file name, and the reported audits' place in its
+  score history and month chart. Every Zone in a summary prints the same date.
+- **What it does not:** the audit, its Zones, analytics, other audits in the history, and the dates
+  of photographs, answers and reviews, which are evidence of when they happened.
+- **The real dates are kept** in the snapshot (`actualAuditDateRange`) and the Activity log. The
+  Reports list shows them and says which date the PDF prints. The PDF itself does not say so (owner, 2026-12-20).
+- Another report that shows the same audit, such as a later Zone report's history, prints the real
+  date unless its own date is chosen.

@@ -83,9 +83,41 @@ export interface FreezeInput {
   historySectionNcs?: Rows<'readNcCountsBySection'>;
   /** `correctiveActionId → /ca/{token}`. Minted before the render, frozen here (R-14). */
   actionUrls: ReadonlyMap<string, string>;
+  /** R-96: `YYYY-MM-DD` to print as the audit date of every Zone in the report. */
+  reportDate?: string;
 }
 
-export function freezePayload(input: FreezeInput): ReportPayload {
+/**
+ * R-96: the reported audits, re-dated for this document only. Applied to the rows before
+ * anything is built from them, so the header, the file name, the score history and the month
+ * charts cannot disagree. Evidence and answers keep their own dates, and so do other audits.
+ */
+function withReportDate(input: FreezeInput): FreezeInput {
+  if (!input.reportDate) return input;
+  // Noon in India: the chosen calendar day whichever way it is formatted.
+  const auditDate = new Date(`${input.reportDate}T12:00:00+05:30`);
+  const reported = new Set(input.zones.map((zone) => zone.auditZoneId));
+  const redate = <T extends { auditZoneId: string; auditDate: Date | null }>(rows: readonly T[]): T[] =>
+    rows.map((row) => (reported.has(row.auditZoneId) ? { ...row, auditDate } : row));
+  return {
+    ...input,
+    zones: input.zones.map((zone) => ({ ...zone, auditCompletedAt: auditDate })),
+    history: redate(input.history),
+    ...(input.monthHistory ? { monthHistory: redate(input.monthHistory) } : {}),
+    ...(input.unitScores ? { unitScores: redate(input.unitScores) } : {}),
+    ...(input.summaryHistory
+      ? { summaryHistory: new Map([...input.summaryHistory].map(([id, rows]) => [id, redate(rows)])) }
+      : {}),
+  };
+}
+
+function dateRangeOf(dates: readonly (string | null)[]) {
+  const sorted = dates.filter((date): date is string => date !== null).sort();
+  return sorted.length > 0 ? { from: sorted[0]!, to: sorted[sorted.length - 1]! } : null;
+}
+
+export function freezePayload(source: FreezeInput): ReportPayload {
+  const input = withReportDate(source);
   const zones = input.zones.map((zone) => buildZone(zone, input));
   const scoredZones = zones.filter((zone) => zone.scored);
 
@@ -97,10 +129,6 @@ export function freezePayload(input: FreezeInput): ReportPayload {
   const maxScore = sections.reduce((sum, section) => sum + section.max, 0);
 
   const isSummary = input.kind === 'MULTI_ZONE_SUMMARY';
-  const auditDates = zones
-    .map((zone) => zone.auditDate)
-    .filter((date): date is string => date !== null)
-    .sort();
   const auditorNames = [...new Set(zones.map((zone) => zone.auditorName))].sort();
 
   // A zone report has one audit; a summary spanning one audit still has one, and naming it
@@ -142,10 +170,13 @@ export function freezePayload(input: FreezeInput): ReportPayload {
       scorePercentage: percentageOf(rawScore, maxScore),
     },
     sections,
-    auditDateRange:
-      auditDates.length > 0
-        ? { from: auditDates[0]!, to: auditDates[auditDates.length - 1]! }
-        : null,
+    auditDateRange: dateRangeOf(zones.map((zone) => zone.auditDate)),
+    ...(input.reportDate
+      ? {
+          reportDate: input.reportDate,
+          actualAuditDateRange: dateRangeOf(source.zones.map(auditDateOf)),
+        }
+      : {}),
     auditorNames,
     closure: input.kind === 'AFTER_EVIDENCE_ZONE' ? closureOf(zones) : null,
     summaryExtras: isSummary
@@ -304,8 +335,10 @@ function summaryHistoryOf(auditZoneId: string, input: FreezeInput): Pick<ReportZ
 /** 1 October 2026 in India: audits began then, and no month chart starts earlier (owner, 2026-11-04). */
 export const AUDITS_BEGAN_AT = new Date('2026-09-30T18:30:00.000Z');
 
+type MonthRow = Pick<(FreezeInput['unitScores'] & {})[number], 'auditDate' | 'rawScore' | 'maxScore'>;
+
 /** The Unit's score month by month, from October 2026 to the generation month. */
-export function monthlyOf(rows: FreezeInput['unitScores'] & {}, generatedAt: Date) {
+export function monthlyOf(rows: readonly MonthRow[], generatedAt: Date) {
   return monthsSinceAuditsBegan(rows, istDateKey(generatedAt)?.slice(0, 7));
 }
 
@@ -315,7 +348,7 @@ export function zoneMonthlyOf(rows: FreezeInput['history']) {
 }
 
 /** Oldest first: Σachieved / Σmax over each month's audit Zones, null for a month with none. */
-function monthsSinceAuditsBegan(rows: FreezeInput['unitScores'] & {}, last: string | undefined) {
+function monthsSinceAuditsBegan(rows: readonly MonthRow[], last: string | undefined) {
   const months: ReturnType<typeof monthScoreOf>[] = [];
   if (!last) return months;
   for (let date = new Date(Date.UTC(2026, 9, 1)); monthKeyOf(date) <= last; date.setUTCMonth(date.getUTCMonth() + 1)) {
@@ -328,7 +361,7 @@ function monthKeyOf(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function monthScoreOf(rows: FreezeInput['unitScores'] & {}, month: string) {
+function monthScoreOf(rows: readonly MonthRow[], month: string) {
   const inMonth = rows.filter((row) => istDateKey(row.auditDate)?.slice(0, 7) === month);
   const rawScore = inMonth.reduce((sum, row) => sum + row.rawScore, 0);
   const maxScore = inMonth.reduce((sum, row) => sum + row.maxScore, 0);

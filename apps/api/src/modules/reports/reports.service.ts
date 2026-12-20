@@ -4,12 +4,13 @@ import type {
   GenerateReportRequest,
   ListReportsQuery,
   Page,
+  RegenerateReportRequest,
   ReportDownloadUrl,
   ReportKind,
   ReportPayload,
   ReportSnapshot,
 } from '@audit5s/contracts';
-import { isAuditCompleted, type ScopeContext } from '@audit5s/domain';
+import { isAuditCompleted, istDateKey, type ScopeContext } from '@audit5s/domain';
 import type { Transaction } from '@audit5s/db';
 import { AppError } from '../../common/errors';
 import { AuditLogService } from '../../common/audit-log/audit-log.service';
@@ -114,6 +115,7 @@ export class ReportsService {
         version: row.version,
         auditId: row.auditId,
         zoneLabel: reportSubject(row.payload).zoneLabel,
+        ...reportDateRecord(row.payload),
       },
     });
 
@@ -126,9 +128,21 @@ export class ReportsService {
    * The target and the kind come from the snapshot being regenerated rather than from the
    * request. The kind is never rewritten: the initial and the after-evidence report are
    * both always available, and which one is the requester's choice (R-23(b), withdrawn).
+   *
+   * R-96: so is the date it prints, unless `change` names another (or null, for the real one).
    */
-  async regenerate(scope: ScopeContext, snapshotId: string): Promise<ReportSnapshot> {
+  async regenerate(
+    scope: ScopeContext,
+    snapshotId: string,
+    change?: RegenerateReportRequest,
+  ): Promise<ReportSnapshot> {
     const previous = await this.mustFind(scope, snapshotId);
+    if (previous.kind === 'TREND_SUMMARY' && change?.reportDate) {
+      throw refuseReportDate('A summary of summaries compares several dates; it cannot print one');
+    }
+    const reportDate =
+      change?.reportDate === undefined ? previous.payload.reportDate : (change.reportDate ?? undefined);
+    const dated = reportDate ? { reportDate } : {};
     const request: GenerateReportRequest =
       previous.kind === 'TREND_SUMMARY'
         ? {
@@ -147,8 +161,9 @@ export class ReportsService {
               ? { selectedAuditZoneIds: previous.selectedAuditZoneIds }
               : {}),
             ...(previous.assignmentGroupId ? { assignmentGroupId: previous.assignmentGroupId } : {}),
+            ...dated,
           }
-        : { kind: previous.kind, auditZoneId: previous.auditZoneId! };
+        : { kind: previous.kind, auditZoneId: previous.auditZoneId!, ...dated };
 
     const newId = uuidv7();
     const { row, joined } = await this.freezeAndQueue(scope, request, newId, previous.id);
@@ -166,6 +181,7 @@ export class ReportsService {
         version: row.version,
         auditId: row.auditId,
         zoneLabel: reportSubject(row.payload).zoneLabel,
+        ...reportDateRecord(row.payload),
       },
     });
 
@@ -191,6 +207,7 @@ export class ReportsService {
     snapshotId: string,
     supersedes: string | null,
   ): Promise<{ row: ReportSnapshotRow; joined: boolean }> {
+    const reportDate = reportDateOf(request);
     try {
       return await this.repository.inTransaction(scope, async (tx) => {
         await this.repository.lockTarget(
@@ -217,6 +234,7 @@ export class ReportsService {
           kind: request.kind,
           snapshotId,
           version,
+          reportDate,
         });
 
         await this.repository.insertSnapshot(tx, {
@@ -424,6 +442,8 @@ export class ReportsService {
       auditZoneIds: string[];
       snapshotIds?: string[];
       unitWide?: boolean;
+      /** R-96: the audit date to print, when it is not the real one. */
+      reportDate?: string;
       /** False for a preview: a preview must not be a way to issue live links. */
       mintTokens?: boolean;
     },
@@ -533,6 +553,7 @@ export class ReportsService {
       historySectionNcs,
       ...summary,
       actionUrls: tokens?.urls ?? new Map<string, string>(),
+      reportDate: target.reportDate,
     });
 
     return { payload, tokens };
@@ -565,6 +586,7 @@ export class ReportsService {
    */
   async preview(scope: ScopeContext, request: GenerateReportRequest): Promise<ReportPayload> {
     const snapshotId = uuidv7();
+    const reportDate = reportDateOf(request);
     let frozen: ReportPayload | null = null;
 
     try {
@@ -575,6 +597,7 @@ export class ReportsService {
           kind: request.kind,
           snapshotId,
           version: 0,
+          reportDate,
           mintTokens: false,
         });
         frozen = payload;
@@ -835,6 +858,8 @@ function chosenSelection(request: GenerateReportRequest): {
  */
 function sameSelection(row: ReportSnapshotRow, request: GenerateReportRequest): boolean {
   if (row.kind !== request.kind) return false;
+  // R-96: the same report under another date is another document.
+  if (row.payload.reportDate !== ('reportDate' in request ? request.reportDate : undefined)) return false;
   if ('auditZoneId' in request) return row.auditZoneId === request.auditZoneId;
   const chosen = chosenSelection(request);
   const group = request.kind === 'MULTI_ZONE_SUMMARY' ? (request.assignmentGroupId ?? null) : null;
@@ -845,6 +870,26 @@ function sameSelection(row: ReportSnapshotRow, request: GenerateReportRequest): 
     sameSet(row.selectedZoneIds, chosen.selectedZoneIds) &&
     sameSet(row.selectedSnapshotIds, chosen.selectedSnapshotIds)
   );
+}
+
+function refuseReportDate(message: string): AppError {
+  return AppError.validation(message, [{ field: 'reportDate', message }]);
+}
+
+/** R-96: the audit date the request asks to print. An audit not yet done cannot be reported. */
+function reportDateOf(request: GenerateReportRequest): string | undefined {
+  const reportDate = 'reportDate' in request ? request.reportDate : undefined;
+  if (reportDate && reportDate > istDateKey(new Date())!) {
+    throw refuseReportDate('The date on the report cannot be after today');
+  }
+  return reportDate;
+}
+
+/** R-96: the Activity log keeps the printed date beside the real ones. */
+function reportDateRecord(payload: ReportPayload) {
+  return payload.reportDate
+    ? { reportDate: payload.reportDate, actualAuditDateRange: payload.actualAuditDateRange ?? null }
+    : {};
 }
 
 function sameSet(a: readonly string[] | null, b: readonly string[] | null): boolean {
