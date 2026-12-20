@@ -490,8 +490,12 @@ tbody tr.total-row, tbody tr.total-row td {
 }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 /* ----------------------------------------------------------- trend and board pages */
-.trend-row { display: flex; gap: 12px; align-items: flex-end; margin-top: 6px; }
+.trend-row { display: flex; gap: 12px; align-items: stretch; margin-top: 6px; }
 .trend-table { width: auto; flex: 0 0 42%; }
+.trend-table td { vertical-align: middle; }
+/* Framed and stretched like the table beside it, so the two share a top, a bottom and the margins. */
+.trend-chart { flex: 1 1 0; min-width: 0; padding: 4px 6px; border: 1px solid ${brand.hairline}; }
+.trend-chart svg { display: block; width: 100%; height: 100%; }
 .board-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
